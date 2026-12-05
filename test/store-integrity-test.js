@@ -389,3 +389,43 @@ test('重试仍失败时如实报错、不覆写原文件、不残留暂存文�
   assert.equal(fs.readFileSync(settingsFile, 'utf8'), before, '保存失败不能破坏现有配置');
   assert.deepEqual(fs.readdirSync(store.DATA_DIR).filter((name) => name.includes('.tmp')), []);
 });
+
+// issue #38「第二次打开一直卡死」：首次运行写完配置后立刻再打开，正好撞上
+// 杀软实时扫描 / 云盘同步对刚写过的文件短暂独占。旧实现一次 EBUSY 就让
+// store.getSettings() 抛错，启动回调整体中止，窗口和 IPC 都不会创建。
+test('配置文件被瞬时独占时读取会退避重试，而不是直接让启动失败', (t) => {
+  reset();
+  write(settingsFile, { theme: 'dark' });
+  const original = fs.readFileSync;
+  let attempts = 0;
+  const mock = t.mock.method(fs, 'readFileSync', function (file, ...rest) {
+    if (String(file) === settingsFile && attempts < 2) {
+      attempts += 1;
+      throw busy();
+    }
+    return original.call(this, file, ...rest);
+  });
+  try {
+    assert.equal(store.getSettings().theme, 'dark');
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(attempts, 2, '瞬时占用必须被重试掉，不能一次失败就抛');
+});
+
+test('持续占用仍会如实报错，且不改写原配置', (t) => {
+  reset();
+  const before = JSON.stringify({ theme: 'dark' });
+  fs.writeFileSync(settingsFile, before);
+  const original = fs.readFileSync;
+  const mock = t.mock.method(fs, 'readFileSync', function (file, ...rest) {
+    if (String(file) === settingsFile) throw busy();
+    return original.call(this, file, ...rest);
+  });
+  try {
+    assert.throws(() => store.getSettings(), { code: 'EBUSY' });
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), before, '读取失败不能触碰原文件');
+});

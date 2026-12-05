@@ -3693,12 +3693,12 @@ async function bindWizard() {
 }
 
 /** 带退避重试的取值：主进程刚起来、正在解压镜像时单次 IPC 超时很常见 */
-async function loadWithRetry(fn, tries = 3) {
+async function loadWithRetry(fn, tries = 3, perTryMs = 4000) {
   let lastErr;
   for (let i = 0; i < tries; i += 1) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      return await fn();
+      return await withTimeout(fn(), perTryMs, '读取状态');
     } catch (e) {
       lastErr = e;
       // eslint-disable-next-line no-await-in-loop
@@ -3708,8 +3708,37 @@ async function loadWithRetry(fn, tries = 3) {
   throw lastErr;
 }
 
+/** 给任意 Promise 加上限；超时抛错而不是继续等（issue #38 的死窗口就是这么来的）。 */
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const error = new Error(`${label}超过 ${ms}ms 未完成`);
+      error.code = 'IPC_TIMEOUT';
+      reject(error);
+    }, ms);
+    Promise.resolve(promise).then((value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+let uiReady = false;
+
 async function init() {
-  // 先定语言再渲染：否则英文环境下会先闪一屏中文
+  // 先定语言再渲染：否则英文环境下会先闪一屏中文。但语言读取必须设上限——
+  // 旧实现直接 await，主进程一慢，整个 init 就停在这里，绑定事件与轮询全都
+  // 不会执行，界面永久卡死（issue #38）。
   await initI18n();
   bindEvents();
   bindSettings();
@@ -3743,7 +3772,17 @@ async function init() {
   await bindWizard().catch(() => {});
   try { bindSystems(); } catch (_) { /* 同上 */ }
   startPolling();
+  uiReady = true;
 }
+
+// 看门狗：init 里任何一步意外挂住（主进程同步 I/O、原生调用、磁盘卡住），
+// 12 秒后也要把轮询拉起来。轮询自己会补齐状态，界面因此能自行恢复，
+// 不需要用户杀进程重开——这正是 issue #38 里最难受的地方。
+setTimeout(() => {
+  if (uiReady) return;
+  console.error('[boot] init 未在 12s 内完成，强制启动轮询');
+  try { startPolling(); } catch (e) { console.error('[boot] 强制轮询失败', e); }
+}, 12000);
 
 /**
  * 后台轮询调度：窗口隐藏/最小化到托盘时暂停周期性刷新，可见时恢复。
@@ -4890,9 +4929,12 @@ function maybeOpenRepair(message) {
 async function initI18n() {
   try {
     if (!window.apkI18n || !api.i18n) return;
-    const payload = await api.i18n();
+    const payload = await withTimeout(api.i18n(), 3000, '读取界面语言');
     window.apkI18n.apply(payload);
-  } catch (_) { /* 回落中文 */ }
+  } catch (e) {
+    // 读不到语言就按默认中文渲染；绝不能因为这一步让整个界面停摆。
+    console.warn('[i18n] 回落默认语言:', (e && e.message) || e);
+  }
 }
 
 init().catch((e) => {

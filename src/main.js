@@ -1868,7 +1868,13 @@ function installIpcGuards() {
 
 // ---------------- IPC ----------------
 
+let ipcRegistered = false;
+
 function registerIpc() {
+  // 启动失败兜底也会调用这里；ipcMain.handle 重复注册会直接抛错，
+  // 所以入口做幂等保护（issue #38 的恢复路径）。
+  if (ipcRegistered) return;
+  ipcRegistered = true;
   installIpcGuards();
 
   // ---- 多系统管理（懒加载单例）：统一目录 + Provider + 任务管理器 ----
@@ -4153,10 +4159,16 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', (_evt, argv) => {
-    const args = parseArgs(argv);
-    if (args.launch) { runLaunch(args.launch); return; }
-    if (args.apk) { runInstall(args.apk).catch(() => {}); return; }
-    showWindow();
+    // 第二次启动只是把已有实例叫到前台。这条路径抛错的话，用户看到的就是
+    // 「双击没反应」——和 issue #38 的观感完全一样，所以必须兜住。
+    try {
+      const args = parseArgs(argv);
+      if (args.launch) { runLaunch(args.launch); return; }
+      if (args.apk) { runInstall(args.apk).catch(() => {}); return; }
+      showWindow();
+    } catch (error) {
+      try { appLog(`second-instance failed: ${error && error.stack ? error.stack : error}`); } catch (_) { /* ignore */ }
+    }
   });
 
   app.whenReady().then(async () => {
@@ -4535,6 +4547,24 @@ if (!gotLock) {
     }
 
     app.on('activate', () => showWindow());
+  }).catch((error) => {
+    // 启动链上任何一步同步失败（典型：settings.json 被杀软/云盘瞬时占用，
+    // store.getSettings() 抛 EBUSY/EPERM）都会让这里的回调整体中止。旧实现没有
+    // 兜底，结果是窗口、IPC 全都不创建，进程还在但没有界面——用户看到的就是
+    // 「第二次打开一直卡死」（issue #38）。现在即使失败也要把界面拉起来。
+    try { appLog(`startup aborted: ${error && error.stack ? error.stack : error}`); } catch (_) { /* 日志失败不影响恢复 */ }
+    try { registerIpc(); } catch (ipcError) {
+      try { appLog(`registerIpc after failed startup: ${ipcError.message}`); } catch (_) { /* ignore */ }
+    }
+    try {
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    } catch (windowError) {
+      try { appLog(`createWindow after failed startup: ${windowError.message}`); } catch (_) { /* ignore */ }
+    }
+    try {
+      dialog.showErrorBox('ApkStart 启动不完整',
+        `启动过程出错，部分功能可能不可用，但界面已打开。\n\n${error && error.message ? error.message : error}\n\n日志：${path.join(store.DATA_DIR, 'app.log')}`);
+    } catch (_) { /* 没有窗口就只写日志 */ }
   });
 
   let quitReady = false;

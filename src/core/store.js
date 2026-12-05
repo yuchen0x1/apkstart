@@ -220,10 +220,29 @@ function isRecord(value) {
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
+// 读取时值得重试的错误：Windows 上杀软实时扫描、OneDrive/云盘同步、搜索索引
+// 都会短暂独占刚写过的文件。首次启动写配置后紧接着再打开（issue #38 的
+// 「第二次打开」）正好撞在这个窗口里，一次 EBUSY/EPERM 就足以让启动链抛错。
+const TRANSIENT_READ_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'EAGAIN']);
+
+function readTextWithRetry(file, attempts = 5) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      if (e.code === 'ENOENT' || !TRANSIENT_READ_CODES.has(e.code)) throw e;
+      lastErr = e;
+      if (i < attempts - 1) sleepSync(16 * 2 ** i); // 16/32/64/128ms 退避
+    }
+  }
+  throw lastErr;
+}
+
 function readJson(file, fallback, validate = isRecord) {
   let text;
   try {
-    text = fs.readFileSync(file, 'utf8');
+    text = readTextWithRetry(file);
   } catch (e) {
     // 不存在才是首次使用；权限 / I/O 错误必须向上传递，不能用默认值覆写原配置。
     if (e.code === 'ENOENT') return fallback;
@@ -291,15 +310,21 @@ function writeJson(file, data) {
 }
 
 function settingsSignature() {
+  let stat;
   try {
-    const stat = fs.statSync(SETTINGS_FILE);
-    const mtime = stat.mtimeNs === undefined ? String(Math.trunc(stat.mtimeMs * 1e6)) : String(stat.mtimeNs);
-    const ctime = stat.ctimeNs === undefined ? String(Math.trunc(stat.ctimeMs * 1e6)) : String(stat.ctimeNs);
-    return `${stat.size}:${mtime}:${ctime}`;
+    stat = fs.statSync(SETTINGS_FILE);
   } catch (error) {
     if (error && error.code === 'ENOENT') return 'missing';
+    if (error && TRANSIENT_READ_CODES.has(error.code)) {
+      // 瞬时占用：返回一个不可能命中的签名，强制下一次重新读取，而不是让
+      // 启动链在这里直接失败。
+      return `transient:${Date.now()}`;
+    }
     throw error;
   }
+  const mtime = stat.mtimeNs === undefined ? String(Math.trunc(stat.mtimeMs * 1e6)) : String(stat.mtimeNs);
+  const ctime = stat.ctimeNs === undefined ? String(Math.trunc(stat.ctimeMs * 1e6)) : String(stat.ctimeNs);
+  return `${stat.size}:${mtime}:${ctime}`;
 }
 
 function cloneSettings(value) {

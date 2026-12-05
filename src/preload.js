@@ -1,7 +1,51 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const invoke = (channel, payload) => ipcRenderer.invoke(channel, payload);
+// issue #38：第二次打开时界面永久卡死。根因之一是渲染进程对主进程只发 invoke、
+// 不设期限——主进程一旦被同步 I/O 或原生调用拖住，await 就永远不返回，
+// init() 后面的 bindEvents/startPolling 全都不会执行，用户看到的就是一个死窗口。
+// 这里给「应当很快返回」的读状态通道加上限，超时按普通失败抛出，让调用方走兜底；
+// 安装/下载/启动这类天然耗时的通道不受限制，保持原有语义。
+const FAST_CHANNELS = new Set([
+  'app:i18n', 'app:theme', 'app:info', 'settings:get',
+  'apps:list', 'shell:state', 'shell:recent',
+  'runtime:status', 'runtime:usage', 'runtime:log',
+  'system:list', 'system:status', 'system:tasks', 'system:detail',
+  'android:status', 'android:permissions', 'instances:list',
+  'peripherals:webcams', 'display:state', 'doctor:profile',
+  'assoc:status', 'sys:drives', 'provision:check',
+  'automation:target', 'automation:status', 'guest:state',
+  'image:status', 'wizard:close',
+]);
+const FAST_TIMEOUT_MS = 15000;
+
+const invoke = (channel, payload) => {
+  const pending = ipcRenderer.invoke(channel, payload);
+  if (!FAST_CHANNELS.has(channel)) return pending;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const error = new Error(`IPC ${channel} 超过 ${FAST_TIMEOUT_MS}ms 未响应`);
+      error.code = 'IPC_TIMEOUT';
+      error.channel = channel;
+      reject(error);
+    }, FAST_TIMEOUT_MS);
+    // 超时后仍要接住迟到的结果，避免 unhandled rejection。
+    pending.then((value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+};
 
 const subscribe = (channel, cb) => {
   const handler = (_e, payload) => cb(payload);
