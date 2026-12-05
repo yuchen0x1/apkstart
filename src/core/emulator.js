@@ -118,6 +118,9 @@ class EmulatorEngine {
     this.appRoot = appRoot;
     this.provisioner = new Provisioner(appRoot);
     this.proc = null;
+    // 接管来的运行时没有本进程句柄（见 markAdopted）：只有这里记一笔，
+    // isAlive() 才能知道「这台机器不是本进程拉起来的，但确实在跑」。
+    this._adopted = null;
     this._log = [];
     this._logSeq = 0;
     this.port = 5554;
@@ -351,7 +354,7 @@ class EmulatorEngine {
    * 白等几秒。这里按文件大小校验，顺手清掉空壳和旧版遗留的 default_boot（单个 3GB）。
    */
   hasSnapshot() {
-    const base = path.join(this.provisioner.paths().avdHome, `${this.avdName}.avd`, 'snapshots', this.snapshotName);
+    const base = this._snapshotPath();
     const size = (p) => { try { return fs.statSync(p).size; } catch (_) { return 0; } };
     const pb = size(path.join(base, 'snapshot.pb'));
     // 新版 emulator（37.x）写的是 ram.bin，老版本写 ram.img。
@@ -363,6 +366,31 @@ class EmulatorEngine {
     try { fs.rmSync(base, { recursive: true, force: true }); } catch (_) { /* ignore */ }
     this._cleanLegacySnapshots();
     return false;
+  }
+
+  _snapshotPath() {
+    return path.join(this.provisioner.paths().avdHome, `${this.avdName}.avd`, 'snapshots', this.snapshotName);
+  }
+
+  /**
+   * snapshot.pb 的指纹。保存前后对比它，才能确认「这次真的写盘了」：
+   * emulator 在快照被禁用 / 写盘失败时仍可能返回成功，
+   * 只看 hasSnapshot() 会把上一次的旧快照当成这次存好的。
+   */
+  _snapshotStamp() {
+    try {
+      const st = fs.statSync(path.join(this._snapshotPath(), 'snapshot.pb'));
+      return { mtimeMs: st.mtimeMs, size: st.size };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _snapshotUpdated(before) {
+    const after = this._snapshotStamp();
+    if (!after || after.size <= 1024) return false;
+    if (!before || !before.size) return true;
+    return after.mtimeMs > before.mtimeMs || after.size !== before.size;
   }
 
   /** 清掉旧版遗留/失败重命名留下的快照目录（default_boot 里的 ram.img 可达 3GB） */
@@ -775,6 +803,15 @@ class EmulatorEngine {
     }
   }
 
+  /**
+   * resize2fs 的超时预算（毫秒）。约 1 秒 / 60MB，下限 3 分钟、上限 30 分钟。
+   * 独立成静态方法，便于回归测试直接验证边界，不必真的跑一次扩容。
+   */
+  static resizeTimeoutFor(sizeMB) {
+    const mb = Number(sizeMB) > 0 ? Number(sizeMB) : 0;
+    return Math.max(180000, Math.min(1800000, Math.round((mb * 1000) / 60)));
+  }
+
   /** resize2fs：Windows 用 emulator 自带的 cygwin 版（必须在 bin64 下找 DLL）；
    *  Linux 用系统 e2fsprogs，没装时给出明确的安装指引。 */
   _resize2fs(img) {
@@ -782,13 +819,25 @@ class EmulatorEngine {
     const bin = path.join(path.dirname(this.locate().emulatorExe), 'bin64');
     const exe = IS_WIN ? path.join(bin, 'resize2fs.exe') : 'resize2fs';
     if (IS_WIN && !fs.existsSync(exe)) throw new Error('缺少 resize2fs.exe');
+    // 超时按镜像大小给。以前固定 180s：机械盘上把 /data 扩到几十 GB 要跑好几分钟，
+    // 被 spawnSync 中途 kill 掉，留下「镜像文件撑大、文件系统没长」的半成品——
+    // 用户看到的就是「明明改大了，装应用还是说空间不足」。
+    let sizeMB = 0;
+    try { sizeMB = fs.statSync(img).size / 1048576; } catch (_) { /* 取不到就按默认 */ }
+    const timeout = EmulatorEngine.resizeTimeoutFor(sizeMB);
     const r = spawnSync(exe, [img], {
-      cwd: IS_WIN ? bin : undefined, windowsHide: true, encoding: 'utf8', timeout: 180000,
+      cwd: IS_WIN ? bin : undefined, windowsHide: true, encoding: 'utf8', timeout,
     });
     if (r.error && r.error.code === 'ENOENT') {
       throw new Error('缺少 resize2fs：请安装 e2fsprogs（sudo apt install e2fsprogs）');
     }
-    if (r.error || r.status !== 0) throw new Error(`resize2fs 失败: ${r.error?.message || (r.stderr || r.stdout || '').trim() || r.signal || r.status}`);
+    if (r.error || r.status !== 0) {
+      // 超时的 stderr 是空的、status 是 null，直接把 "null" 抛给用户毫无信息量。
+      const why = r.error
+        ? (/timed? ?out|ETIMEDOUT/i.test(r.error.message || '') ? `扩容超时（${Math.round(timeout / 1000)}s，镜像约 ${Math.round(sizeMB)}MB）` : r.error.message)
+        : ((r.stderr || r.stdout || '').trim() || `exit ${r.status}`);
+      throw new Error(`resize2fs 失败: ${why}`);
+    }
   }
 
   /** emulator 依赖这些环境变量定位 SDK / AVD；中文路径一律转 8.3 短路径 */
@@ -898,6 +947,9 @@ class EmulatorEngine {
 
   /** 拉起单个进程（不做开机等待，开机等待在 start() 的 probe 循环里） */
   spawnOnce(plan, { headless, onLog, logFile }) {
+    // 本进程要自己拉机器了：之前「接管」的标记作废，避免 isAlive() 把旧端口
+    // 当成这台新机器的存活证据。
+    this._adopted = null;
     const loc = this.locate();
     const env = this.env(loc.root, plan);
     const args = this.buildArgs({
@@ -1795,6 +1847,34 @@ class EmulatorEngine {
   running() { return !!(this.proc && !this.proc.killed); }
 
   /**
+   * 记下「这台机器不是本进程拉起来的，是接管来的」。
+   *
+   * 接管很常见：上次 ApkStart 退出时模拟器还活着，这次直接连上去复用（省掉一次
+   * 20 多秒冷启动）。但接管来的实例没有 spawn 句柄，running() 永远是 false，
+   * 而快照保存、空闲回收、方向与显示收敛都以 running() 为闸门 —— 于是
+   * 「第二次打开 ApkStart 之后」这些后台自愈整体失效（本次会话再也不存快照）。
+   * 这里单独记一笔给 isAlive() 用；running() 的语义保持不变（只认本进程句柄）。
+   */
+  markAdopted(port, serial) {
+    const n = Number(port) || this.port;
+    // 控制台端口是 isAlive() 的探测目标，这里一并校正，不依赖调用方先设好。
+    if (n) this.port = n;
+    this._adopted = { port: n, serial: serial || '', at: Date.now() };
+    return this._adopted;
+  }
+
+  get adopted() { return !!this._adopted; }
+
+  /** 进程活着，或者是接管来的且控制台端口仍有响应 */
+  async isAlive() {
+    if (this.running()) return true;
+    if (!this._adopted) return false;
+    const alive = await this._consoleAlive();
+    if (!alive) this._adopted = null; // 机器已经关了，别再假装活着
+    return alive;
+  }
+
+  /**
    * 当前运行时的 LCD 方向。未知（还没启动过）按竖屏处理 —— 那是绝大多数应用的方向，
    * 也是老版本一直以来的行为，不能因为「读不到」就把窗口弄成横的。
    */
@@ -1831,16 +1911,30 @@ class EmulatorEngine {
       this.log(`跳过快照保存：上次在本机用 ${unsafe} 存快照把模拟器写崩了（上游 #46）`);
       return false;
     }
-    const alive = this.running();
+    const alive = await this.isAlive();
+    const before = this._snapshotStamp();
+    const logMark = this._log.length;
     const ok = await this._saveViaAdb(adbPath, { timeout, shouldSave });
-    if (alive && !this.running()) {
+    // eslint-disable-next-line no-await-in-loop
+    if (alive && !(await this.isAlive())) {
       this._noteSnapshotUnsafe();
       this.log('快照保存导致模拟器退出，已记录：本机后续不再保存快照');
       return false;
     }
-    // emulator 的 save 命令可能在写盘中途就回 OK，这里按文件完整性再确认一次，
-    // 只有 snapshot.pb 真正落盘才算数（否则下次加载会失败并白等几秒）。
     if (!ok) return false;
+    // emulator 的 save 命令可能在写盘中途就回 OK；快照被禁用/写盘失败时更是
+    // 直接回 "save request is ignored" 却仍然退出码 0。两处都要排除：
+    // 只有 snapshot.pb 这次真的更新过，才算存好了（否则下次加载会失败并白等几秒）。
+    const freshLog = this._log.slice(logMark).map((x) => x.line).join('\n');
+    const output = `${this._lastSnapshotOutput || ''}\n${freshLog}`;
+    if (/snapshots? have been disabled|save request is ignored|failed to save snapshot/i.test(output)) {
+      this.log('快照保存被 emulator 拒绝（save request ignored），按失败处理');
+      return false;
+    }
+    if (!this._snapshotUpdated(before)) {
+      this.log('快照命令返回成功，但 snapshot.pb 没有更新，按失败处理');
+      return false;
+    }
     return this.hasSnapshot();
   }
 
@@ -1875,7 +1969,10 @@ class EmulatorEngine {
         if (this._snapSaveRequest !== request) return;
         this._snapTimer = null;
         if (!this.snapshotSaveAllowed()) { this._snapSaveRequest = null; return; }
-        if (!this.running()) return;
+        // 接管来的实例没有 proc 句柄，running() 为 false 但它确实在跑：
+        // 只用 running() 会让「第二次打开软件」之后整场都不再存快照。
+        // eslint-disable-next-line no-await-in-loop
+        if (!(await this.isAlive())) return;
         if (!isIdle()) { if (current()) arm(15000); return; }
         // 磁盘余量不够写快照（内存大小 + 1GB 余量）就跳过：硬写只会把磁盘写满，
         // 进而让下一次开机直接失败。快照只影响启动速度，不写也不影响数据。
@@ -1943,6 +2040,8 @@ class EmulatorEngine {
     if (!stopped && process.platform === 'linux') stopped = await processOwner.terminateOwnedProcess(target, owns, 'SIGKILL');
     if (!stopped) return false;
     if (this.proc?.pid === target.pid) this.proc = null;
+    // 关干净了，接管标记也要清掉，否则 isAlive() 会一直去探测一个已经关掉的端口。
+    this._adopted = null;
     if (await this._consoleAlive()) return false;
     // A launcher may have exited while its detached QEMU was still running.
     if (this.running()) return false;
@@ -2086,7 +2185,13 @@ class EmulatorEngine {
     if (!processOwner.sameIdentity(target, current) || serial !== this.serial || !allowed()) return false;
     const call = this._adbInvocation(adbPath, ['-s', serial, 'emu', 'avd', 'snapshot', 'save', this.snapshotName]);
     return new Promise((resolve) => {
-      execFile(call.adb, call.args, { timeout, windowsHide: true, env: call.env }, (err) => resolve(!err));
+      execFile(call.adb, call.args, { timeout, windowsHide: true, env: call.env }, (err, stdout, stderr) => {
+        // emulator 拒绝保存时退出码仍是 0，只会把原因写在输出里
+        // （"Snapshots have been disabled by the user, save request is ignored."）。
+        // 留在实例上供 saveSnapshotNow() 判定，不把「命令没报错」当成「快照存好了」。
+        this._lastSnapshotOutput = `${stdout || ''}${stderr || ''}`;
+        resolve(!err);
+      });
     });
   }
 

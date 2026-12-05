@@ -351,3 +351,41 @@ test('写入先独占创建、刷新并关闭暂存文件，再替换目标', (t
   store.saveSettings({ theme: 'dark' });
   assert.deepEqual(steps, ['openSync', 'fsyncSync', 'closeSync', 'renameSync']);
 });
+
+function busy() {
+  return Object.assign(new Error('fixture resource busy'), { code: 'EBUSY' });
+}
+
+test('目标被同步盘/杀软短暂占用时退避重试后仍能保存成功', (t) => {
+  reset();
+  store.saveSettings({ theme: 'dark' });
+  const before = fs.readFileSync(settingsFile, 'utf8');
+  const rename = fs.renameSync;
+  let attempts = 0;
+  const mock = t.mock.method(fs, 'renameSync', function (from, to) {
+    attempts += 1;
+    if (attempts <= 2) throw busy();
+    return rename.call(this, from, to);
+  });
+  store.saveSettings({ theme: 'light' });
+  mock.mock.restore();
+  assert.equal(attempts, 3, '前两次失败后应继续重试，而不是直接抛错');
+  assert.equal(store.getSettings().theme, 'light');
+  // 覆盖前留了一份 .bak，出问题可以回滚
+  assert.equal(fs.readFileSync(`${settingsFile}.bak`, 'utf8'), before);
+});
+
+test('重试仍失败时如实报错、不覆写原文件、不残留暂存文件', (t) => {
+  reset();
+  store.saveSettings({ theme: 'dark' });
+  const before = fs.readFileSync(settingsFile, 'utf8');
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, 'renameSync', function (from, to) {
+    if (to === settingsFile) throw busy();
+    return rename.call(this, from, to);
+  });
+  assert.throws(() => store.saveSettings({ theme: 'light' }), { code: 'EBUSY' });
+  mock.mock.restore();
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), before, '保存失败不能破坏现有配置');
+  assert.deepEqual(fs.readdirSync(store.DATA_DIR).filter((name) => name.includes('.tmp')), []);
+});

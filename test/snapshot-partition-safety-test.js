@@ -180,6 +180,17 @@ function fixture(t, { canEmbed = true } = {}) {
       assert.deepEqual([...args].slice(2, 6), ['emu', 'avd', 'snapshot', 'save']);
       calls.adb.push({ exe, args: [...args], options });
       if (state.crashOnSave) activeEngine.proc = null;
+      if (state.saveOk && !state.crashOnSave) {
+        // 真实保存会把内存写进 snapshot.pb / ram.bin。这里照样落盘：
+        // 保存成功与否现在按「快照文件这次是否真的更新过」判定，
+        // 只回 OK 而没写文件必须算失败。
+        const dir = path.join(p.avdHome, `${activeEngine.avdName}.avd`, 'snapshots', activeEngine.snapshotName);
+        tempFs.mkdirSync(dir, { recursive: true });
+        tempFs.writeFileSync(path.join(dir, 'snapshot.pb'), Buffer.alloc(4096, 1));
+        tempFs.writeFileSync(path.join(dir, 'ram.bin'), Buffer.alloc(2 * MB, 0));
+        const stamp = new Date(Date.now() + (calls.adb.length * 1000));
+        fs.utimesSync(path.join(dir, 'snapshot.pb'), stamp, stamp);
+      }
       callback(state.saveOk ? null : new Error('synthetic save failure'));
     },
   };

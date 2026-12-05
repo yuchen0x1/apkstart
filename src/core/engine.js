@@ -545,7 +545,9 @@ class Runtime {
       this.emulator.cancelSnapshotSave();
       return;
     }
-    if (!this.emulator.running()) return;
+    // 接管来的实例（没有本进程句柄，running() 为 false）同样要存快照，
+    // 否则「关掉软件再打开」这一次会话整场都不会更新快照，崩溃退出就等于白启动。
+    if (!this.emulator.running() && !this.emulator.adopted) return;
     this.emulator.scheduleSnapshotSave(this.adbPath(), {
       delay,
       isIdle: () => this.containerIdle,
@@ -1131,6 +1133,10 @@ class Runtime {
       // `device` belongs to attach mode; builtin discovery must not replace that selection.
       this.emuSerial = serial;
       this.emulator.port = port;
+      // 记下「接管来的」：running() 只看本进程句柄，会一直是 false，
+      // 而快照保存、空闲回收等后台动作都以它为闸门。不标记的话，
+      // 「第二次打开 ApkStart 之后」这些后台自愈会整体失效。
+      this.emulator.markAdopted?.(port, serial);
       onLog(`已接管正在运行的运行时（${serial}）`);
       // eslint-disable-next-line no-await-in-loop
       await this.prepare(c, { signal });

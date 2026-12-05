@@ -3692,6 +3692,22 @@ async function bindWizard() {
   await openWizard();
 }
 
+/** 带退避重试的取值：主进程刚起来、正在解压镜像时单次 IPC 超时很常见 */
+async function loadWithRetry(fn, tries = 3) {
+  let lastErr;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 async function init() {
   // 先定语言再渲染：否则英文环境下会先闪一屏中文
   await initI18n();
@@ -3700,7 +3716,16 @@ async function init() {
   bindSettingsNav();
   const updateControls = bindUpdate();
   bindAndroid();
-  state.settings = await api.getSettings();
+  // 下面每一步都可能失败（IPC 超时、运行时还没部署完、本机残留的运行时正在被接管），
+  // 但**不能再让异常把 startPolling() 一起跳过**：旧实现里任何一步抛错，界面就永久
+  // 停在初始状态，用户只能重启软件（issue #38「第二次打开一直卡死」）。
+  // 现在逐个兜住，保证轮询一定起来，下一轮会自动补上状态。
+  try {
+    state.settings = await loadWithRetry(() => api.getSettings());
+  } catch (e) {
+    state.settings = state.settings || {};
+    toast({ title: '读取设置失败', body: String((e && e.message) || e), type: 'error' });
+  }
   // 开关要等设置读取完成后回填；只有启用自动检查时才静默查一次。
   const ac = $('setAutoCheck');
   if (ac) ac.checked = !(state.settings && state.settings.update && state.settings.update.autoCheck === false);
@@ -3711,12 +3736,12 @@ async function init() {
   }
   const ra = $('setReportAuto');
   if (ra) ra.checked = !!(state.settings && state.settings.report && state.settings.report.auto !== false);
-  await refreshStatus();
-  await refreshApps();
-  refreshAndroid();
-  selfCheck();
-  await bindWizard();
-  bindSystems();
+  await refreshStatus().catch(() => {});
+  await refreshApps().catch(() => {});
+  refreshAndroid().catch(() => {});
+  selfCheck().catch(() => {});
+  await bindWizard().catch(() => {});
+  try { bindSystems(); } catch (_) { /* 同上 */ }
   startPolling();
 }
 

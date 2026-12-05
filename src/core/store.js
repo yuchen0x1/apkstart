@@ -241,6 +241,13 @@ function readJson(file, fallback, validate = isRecord) {
   return fallback;
 }
 
+/** 退避等待（毫秒）。沙箱不支持 Atomics 时直接跳过等待，不影响重试次数。 */
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch (_) { /* 环境不支持就跳过等待 */ }
+}
+
 function writeJson(file, data) {
   const text = JSON.stringify(data, null, 2);
   ensureDirs();
@@ -252,13 +259,35 @@ function writeJson(file, data) {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(tmp, file);
-  } finally {
+  } catch (e) {
+    // 写一半失败：关句柄、清掉本次暂存文件，原文件保持原样。
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch (_) { /* 保留原始写入错误 */ }
     }
-    try { fs.unlinkSync(tmp); } catch (_) { /* 已替换或清理失败，不掩盖原始错误 */ }
+    try { fs.unlinkSync(tmp); } catch (_) { /* 保留原始写入错误 */ }
+    throw e;
   }
+  // 目标已存在时先留一份 .bak：Windows 上「rename 覆盖已有文件」不是无痛操作，
+  // OneDrive / 移动云盘同步、杀软实时扫描、另一个进程刚好在读，都会让改名
+  // 返回 EPERM / EBUSY。旧实现只调一次 renameSync，一失败整条抛出去。
+  try {
+    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
+  } catch (_) { /* 备份失败不影响主流程，改名成功即可 */ }
+  let lastErr = null;
+  for (let i = 0; i < 4; i += 1) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (i < 3) sleepSync(8 * (i + 1)); // 8/16/24ms 退避，给同步进程让出手
+    }
+  }
+  // 仍然改不了名：清掉本次暂存文件后如实抛错。
+  // 不在这里直接覆盖写 —— 覆盖不原子，中途失败会留下半截配置，比「这次没保存成功」
+  // 更糟；调用方据此可以告诉用户具体原因（磁盘被占用 / 没有权限）。
+  try { fs.unlinkSync(tmp); } catch (_) { /* 保留原始错误 */ }
+  throw lastErr || new Error(`写入失败：${file}`);
 }
 
 function settingsSignature() {
