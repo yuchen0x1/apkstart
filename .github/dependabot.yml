@@ -10,11 +10,18 @@ updates:
         update-types:
           - minor
           - patch
+      all-npm:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 3
     schedule:
       interval: monthly
     groups:
       github-actions:
         patterns:
           - '*'
+      all-github-actions:
+        patterns:
+          - "*"
