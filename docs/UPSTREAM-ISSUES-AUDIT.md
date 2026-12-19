@@ -4,6 +4,31 @@
 >
 > **已修**：当前代码有明确修复和回归覆盖。**本轮新修**：在 0.10.4 中新增。**部分**：有诊断、降级或安全兜底，但仍需要对应 APK、硬件或系统复验。**平台/功能边界**：不是当前 Windows/Linux x86_64 内置后端能承诺的功能。
 
+## 2026-12-19 上游同步（v0.12.3）
+
+本次复核上游 `main` 为 [`4d3dba4`](https://github.com/RoutineMiku/apkstart/commit/4d3dba4daeaa829159ce68f013f2791d4d6a89e3)（2026-12-15 21:58 +0800，`release: 0.6.7`）。自上次基线 `16790dd`（0.6.6）起上游新增 6 个提交：`59ba430`（shell:open scheme 校验）、`5dd063b`（ZIP 解压输出上限与声明大小校验）、`5483bec`（开机隐藏窗状态与计时）、`20b891b`（embed/park 查找已嵌入画面窗口）、`6f093fb`（发布资产构建来源证明）、`4d3dba4`（0.6.7：安装 `-d`、独立窗口 `_detachedMode`、虚拟化检测、WinAgent token、手册与商店文档）。
+
+### 上游提交适配结论
+
+- **`59ba430` shell:open**：已核对本仓库 `src/main.js` 的 `shell:open` 已有 http/https 协议校验，无需改动。
+- **`5dd063b` ZIP 上限**：已移植。`decodeEntry` 用 `min(调用方上限, 声明大小+1MB)` 限制 `inflateRawSync` 并校验解出长度与声明一致；`pipeEntry` 同步按声明 + 余量限制流式输出。新增回归覆盖声明不符、同步/流式解压炸弹与合法 deflate。
+- **`5483bec` 开机隐藏窗**：已移植核心。`_bootHideStart` 改为 0 哨兵，`boothide` 开启才进入快扫，`boothide off`/`park` 清零；计时改为 `Stopwatch` 单调毫秒 `TickMs()`，替换 `Environment.TickCount` 并补齐零点/回绕守卫。
+- **`20b891b` / `4d3dba4` 独立窗口与 embed 查找**：未移植 `_detachedMode` 与 `FindEmulatorAnywhere()`；本仓库 `appwin` 已有 `standaloneActive` 跳过 `fitNow()` 的路径，未在本轮改变独立窗口模式语义。
+- **`4d3dba4` 安装降级（#166）**：已移植。`install()` 与 `installMultiple()` 的全部替代参数加 `-d`。
+- **`4d3dba4` WinAgent 加固（#186）**：已移植并加强。Node 侧每次启动生成 16 字节随机 token，请求/关闭钩子/`dispose` 携带；`agent.ps1` 逐条校验，缺失、空 token 或不匹配统一回 `unauthorized`；`call()` 超时或写入失败从 `pending` 移除自身。
+- **`4d3dba4` 虚拟化检测（#181/#173）**：本仓库 `preflight`/`doctor` 的硬件加速判定已有独立实现与用例，未改动。
+- **`6f093fb` attestation、手册与商店 MSIX 文档**：不适用于本仓库发布链（无内置手册、不发 MSIX、无 attestation 资产），未移植。
+- **本仓库 issue #44（ADB 服务恢复失败）**：同步修复 `instance-adb` 就绪回环握手、5044 `EADDRINUSE` 退避重试与 `INSTANCE_ADB_PORT_BUSY`、`registerEmulator` 错误分类、`resetAdbServer` 重启重试，以及 `engine` 对开机早期 `device offline` 不再累计触发 ADB 重置。
+
+### 上游开放 Issue 核对（截至 2026-12-19）
+
+- **#202 网易易盾 `MyJni.load No implementation found` 被误报「缺少设备原生库」**：已修。`friendlyLaunchError` 与 `installer` 增加 JNI 缺实现分类，不再声称缺少原生库或自动切镜像，也不清缓存重试。
+- **#196 商店版只读运行时 / F11 隐藏窗口 / 横屏**：只读运行时本仓库已有复制/隔离逻辑；F11 独立窗口未移植（见上）；横屏已有既有旋转支持。
+- **#209 NSIS 自更新 0.6.6→0.6.7 未安装**：本仓库更新器不是上游的 PowerShell `spawn` 方式，已有 `shell.openPath` → `explorer.exe apply.cmd` → `spawn` 三级脱离与 `pendingApply` 日志诊断，不直接适用；未在真实升级环境复验。
+- **#207 请求支持 `.apks`**：本仓库已有 `apk-bundle.js` / `parseBundle` 与 `install-multiple` 流程，无需改动。
+- **#185 下载缺哈希校验**：本仓库组件下载已带 `expectSha1`/`expectSha256` 与 `verifyComponent`，不适用。
+- **#210 / #205 / #204 / #200 / #199 / #197 / #195 / #186 / #183 / #182 / #181 / #177 / #176 / #175 / #174 / #173 / #172 / #170 / #169**：说明文档/环境问题、功能请求或需要报告者日志与设备复验的项目；除 #186 已在 0.12.3 修复外，本轮未宣称解决。上游最新开放 issue 的关闭权限不在本仓库。
+
 ## 2026-12-05 上游同步（v0.12.1）
 
 本次复核上游 `main` 为 [`16790dd`](https://github.com/RoutineMiku/apkstart/commit/16790ddc426b9f94111a2a8f84f24671bdc70481)（2026-12-01 20:34 +0800，`release: 0.6.6`）。自上次基线 `a694e53` 起上游新增 5 个提交（0.6.5 → #162 → 换机兼容 → UNC → 0.6.6）。上游开放 Issue 由 105 条降到 **70** 条（不含 PR），其中 11-26 之后新建 14 条：**#155**、**#159**、**#160**、**#162**、**#164**、**#165**、**#166**、**#167**、**#168**、**#169**、**#170**、**#172**、**#173**、**#174**。本仓库对上游没有写权限，以下修复只落在本仓库。

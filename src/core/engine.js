@@ -11,7 +11,7 @@ const { spawn } = require('child_process');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
-const { AdbClient, isUnauthorizedError } = require('./adb');
+const { AdbClient, isUnauthorizedError, isTransientBootStateError } = require('./adb');
 const { parseVolumeGet } = require('./android');
 const store = require('./store');
 const { Provisioner } = require('./provision');
@@ -440,13 +440,18 @@ class Runtime {
           const current = await waitStartupProbe(signal, () => this.ownedRuntimeIdentity(serial));
           if (!processOwner.sameIdentity(identity, current)) return 'pending';
           if (!c || /^INSTANCE_ADB_/.test(String(e?.code || ''))) return failAdb(e);
-          errStreak += 1;
           // adb shell 报错可能是「还没开机」也可能是「授权对话框卡住」（上游 b7c4f06）。
           // 后者每轮 shell 都抛异常，只按普通 offline 处理会按 240s×4 组参数干等，
           // 最后报「运行时未能完成开机」误导用户去查显卡/虚拟化。这里先按报错文本、
           // 再按 devices 的 state 列（get-state 分不清 authorized）双重确认 unauthorized，
           // 命中就作废旧快照冷启动：冷启动会重新注入 adb 公钥，授权问题随之消失。
           const raw = String((e && (e.raw || e.stderr || e.message)) || '');
+          // 开机早期「device offline / not found」是客机 adbd 还没起来的正常状态，
+          // ARM 转译镜像首次启动常超过 25 秒；旧逻辑把它当 ADB 传输故障，约 25 秒
+          // 就重启一次自有 ADB 服务，既打断开机，又在切换窗口里撞出 ECONNREFUSED
+          // 让启动直接终止（issue #44）。只有真正连不上 ADB 服务的传输错误才累计。
+          // 但仍先按 devices 状态确认是否卡在授权对话框，不能把 unauthorized 吞掉。
+          const transientBootState = isTransientBootStateError(raw);
           let unauthorized = isUnauthorizedError(raw);
           if (!unauthorized) {
             const st2 = await waitStartupProbe(signal, () => c.deviceState()).catch(() => '');
@@ -477,6 +482,11 @@ class Runtime {
           // adb 传输会偶发地卡在 offline（另一个 adb server 抢了端口、
           // 或者握手被打断），这时每一轮 shell 都报错，probe 永远 pending ——
           // 上层只会看到「开机超时」，白白等到 240 秒。连错 6 轮就重启一次 server 自愈。
+          if (transientBootState) {
+            errStreak = 0;
+            return 'pending';
+          }
+          errStreak += 1;
           const now = Date.now();
           if (errStreak >= 6 && now - probeStart > 25000 && now - lastHeal > 30000) {
             lastHeal = now;
