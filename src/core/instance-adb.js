@@ -20,6 +20,37 @@ function fault(code, message) {
   error.code = code;
   return error;
 }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 确认 127.0.0.1:<port> 上确实有服务在监听。
+ * 只做 TCP 握手，不读写协议、不碰未知进程；连接被拒或超时返回 false。
+ * 需要它是因为「adb 进程打印了 Event loop starting」不等于「127.0.0.1 可连接」：
+ * 个别 Windows 上 tcp:localhost 只绑到 ::1、或服务刚打印就退出，旧实现直接把
+ * 事件当就绪，随后 registerEmulator 连过去就是 ECONNREFUSED（issue #44）。
+ */
+function probeLoopback(port, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    let done = false;
+    let socket;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket?.destroy(); } catch (_) { /* ignore */ }
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      socket = net.connect({ host: '127.0.0.1', port });
+      socket.once('connect', () => finish(true));
+      socket.once('error', () => finish(false));
+      if (typeof socket.setTimeout === 'function') socket.setTimeout(timeoutMs, () => finish(false));
+    } catch (_) {
+      finish(false);
+    }
+  });
+}
 function validPort(value) {
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
@@ -181,13 +212,16 @@ function startOwned(target, timeoutMs) {
           cwd: path.dirname(target.adbPath), env, windowsHide: true,
           detached: false, stdio: ['ignore', 'pipe', 'pipe'],
         });
-        record = { proc, exited: false, target };
+        record = { proc, exited: false, target, readyCheck: false, listenerRejected: false };
         owned = record;
         proc.once('exit', (code, signal) => {
           record.exited = true;
-          // Only an explicit "listener spec unsupported" refusal may fall back;
+          // Only an explicit "listener spec unsupported" refusal (or a daemon that
+          // claimed to be ready but never accepted on 127.0.0.1) may fall back;
           // the next spec must be the only difference.
-          const unsupported = /could not install \*?smartsocket\*? listener[\s\S]*hostname currently unsupported/i.test(output);
+          const rejectedListener = record.listenerRejected;
+          const unsupported = rejectedListener
+            || /could not install \*?smartsocket\*? listener[\s\S]*hostname currently unsupported/i.test(output);
           if (unsupported && specIndex + 1 < specs.length && !disposed && owned === record) {
             specIndex += 1;
             record = null;
@@ -195,16 +229,40 @@ function startOwned(target, timeoutMs) {
             return;
           }
           if (owned === record) phase = disposed ? 'disposed' : 'failed';
-          finish(fault('INSTANCE_ADB_EXITED', `私有 ADB 在确认就绪前退出（${signal || code}）：${output.slice(-800)}`));
+          if (rejectedListener) {
+            finish(fault('INSTANCE_ADB_NOT_LISTENING', `私有 ADB 未在 127.0.0.1:${target.port} 接受连接：${output.slice(-400)}`));
+          } else {
+            finish(fault('INSTANCE_ADB_EXITED', `私有 ADB 在确认就绪前退出（${signal || code}）：${output.slice(-800)}`));
+          }
         });
         proc.once('error', (error) => {
           if (!proc.pid) record.exited = true;
           if (owned === record) phase = disposed ? 'disposed' : 'failed';
           finish(fault('INSTANCE_ADB_SPAWN_FAILED', `无法启动私有 ADB：${error.message}`));
         });
+        const verifyListening = () => {
+          if (settled || !live(record)) return;
+          probeLoopback(target.port).then((ok) => {
+            if (settled || !live(record) || owned !== record) return;
+            if (ok) { finish(); return; }
+            if (record.listenerRejected) return;
+            record.listenerRejected = true;
+            try { proc.kill('SIGTERM'); } catch (_) { /* exit handler / guard still bounds */ }
+            // 进程不退出或 exit 事件迟到时，不能让启动永远挂起。
+            const guard = setTimeout(() => {
+              if (settled || owned !== record) return;
+              try { proc.kill('SIGTERM'); } catch (_) { /* ignore */ }
+              finish(fault('INSTANCE_ADB_NOT_LISTENING', `私有 ADB 未在 127.0.0.1:${target.port} 接受连接：${output.slice(-400)}`));
+            }, 1500);
+            if (guard && typeof guard.unref === 'function') guard.unref();
+          });
+        };
         const consume = (chunk) => {
           output = (output + String(chunk)).slice(-8192);
-          if (!disposed && live(record) && /\bEvent loop starting\b/.test(output)) finish();
+          if (!disposed && live(record) && /\bEvent loop starting\b/.test(output) && !record.readyCheck) {
+            record.readyCheck = true;
+            verifyListening();
+          }
         };
         proc.stdout.on('data', consume);
         proc.stderr.on('data', consume);
@@ -260,11 +318,30 @@ function ensureServer({ adbPath = '', timeoutMs = 15000 } = {}) {
     let reserved;
     try { reserved = await reservePort(target.port); }
     catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
       // Legacy 5044 may already have a daemon from an earlier parent. Preserve
       // compatibility without sending any client command that might auto-kill it
       // on version mismatch. An unknown listener is NEVER repair authority.
-      if (error.code === 'EADDRINUSE') return target;
-      throw error;
+      if (await probeLoopback(target.port)) return target;
+      // 端口被占用却连不上：多半是旧监听者正在退出（或只绑在别的地址）。
+      // 短暂等待并重试抢占；它释放后由本进程启动并持有自己的前台 server，
+      // 而不是把 EADDRINUSE 当成「有可用旧服务」继续走到 ECONNREFUSED（issue #44）。
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(80 * (attempt + 1));
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          reserved = await reservePort(target.port);
+          break;
+        } catch (retryError) {
+          if (retryError.code !== 'EADDRINUSE') throw retryError;
+          // eslint-disable-next-line no-await-in-loop
+          if (await probeLoopback(target.port)) return target;
+          if (attempt === 5) {
+            throw fault('INSTANCE_ADB_PORT_BUSY', `ADB 端口 ${target.port} 被占用，但没有可连接的 ADB 服务`);
+          }
+        }
+      }
     }
     try {
       if (disposed) throw fault('INSTANCE_ADB_DISPOSED', 'ADB 已释放');
@@ -318,7 +395,8 @@ async function registerEmulator(adbPort, { shouldConnect = () => true, timeoutMs
     try {
       socket = net.connect({ host: '127.0.0.1', port: captured.port });
       socket.setTimeout(timeoutMs, () => finish(fault('INSTANCE_ADB_REGISTER_TIMEOUT', '客机 ADB 注册超时')));
-      socket.once('error', finish);
+      socket.once('error', (error) => finish(fault('INSTANCE_ADB_REGISTER_FAILED',
+        `无法连接 ADB 服务 127.0.0.1:${captured.port}（${error?.code || error?.message || error}）`)));
       socket.once('close', () => { if (!done) finish(fault('INSTANCE_ADB_REGISTER_CLOSED', '客机 ADB 注册连接已关闭')); });
       socket.once('connect', async () => {
         try {

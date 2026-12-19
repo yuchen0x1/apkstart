@@ -10,7 +10,7 @@
 # Everything is P/Invoke from the .NET Framework that ships with Windows 10/11,
 # so there is no native binary to compile, sign or ship.
 # Protocol: TCP on 127.0.0.1, one JSON object per line. First stdout line is "PORT=<n>".
-param([int]$Port = 0)
+param([int]$Port = 0, [string]$Token = '')
 
 $ErrorActionPreference = 'Stop'
 $src = @'
@@ -157,8 +157,9 @@ public class ApkAgent
     // 兜底超时：万一 embed 没来（用户只是打开了 ApkStart 没点应用），
     // 不能让 120ms 一轮的扫描永远跑下去白烧 CPU。每次真藏到窗口就续期。
     static long _bootHideUntil = 0;
-    static long _bootHideStart = Environment.TickCount;
-    // 断线后的「守卫」截止时间（TickCount）。见 Serve() 里 sock == null 的分支。
+    // 0 表示尚未进入开机隐藏阶段；仅在 boothide 开启后设置，避免启动前/退出阶段误入快扫。
+    static long _bootHideStart = 0;
+    // 断线后的「守卫」截止时间（单调毫秒）。见 Serve() 里 sock == null 的分支。
     static long _lingerUntil = 0;
 
     // Which windows count as "ours": only those created by a process whose exe lives
@@ -858,7 +859,7 @@ public class ApkAgent
         HideToolWindows();
         HideConsoleWindows();
         HideStrayWindows();
-        if (!embedded && e != IntPtr.Zero) _bootHideUntil = Environment.TickCount + 5000;
+        if (!embedded && e != IntPtr.Zero) _bootHideUntil = TickMs() + 5000;
     }
 
     // Only our own runtime counts. The old version returned true for ANY process named
@@ -1188,6 +1189,12 @@ public class ApkAgent
 
     static readonly Stopwatch _clock = Stopwatch.StartNew();
     static long NowMs() { return _clock.ElapsedMilliseconds; }
+    // 单调毫秒时钟（恒 >= 1，以 0 作为未启动哨兵），避免 Environment.TickCount 32 位回绕与负差值。
+    static long TickMs()
+    {
+        long ms = _clock.ElapsedMilliseconds;
+        return (ms < 0 ? 0 : ms) + 1;
+    }
 
     // Only react inside the embedded LCD while OUR window is the foreground root.
     // GetAncestor(GA_ROOT) covers Chromium child windows and the Qt framebuffer.
@@ -1432,7 +1439,7 @@ public class ApkAgent
         catch { }
     }
 
-    public static void Serve(int port)
+    public static void Serve(int port, string token)
     {
         // 必须在任何窗口操作之前：PerMonitorV2 = -4；老系统退回 System DPI Aware。
         try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); }
@@ -1462,24 +1469,26 @@ public class ApkAgent
             // The Qt tool rail can re-appear right after embedding. Sweep only for the
             // first few seconds after an embed, then stop: a permanent 2s EnumWindows +
             // SetWindowPos loop is pure overhead and competes with the foreground app.
-            long now = Environment.TickCount;
-            if (_embedAt != 0 && now - _embedAt < 8000 && now - _lastToolSweep > 1500)
+            long now = TickMs();
+            if (_embedAt != 0 && now >= _embedAt && now - _embedAt < 8000
+                && (_lastToolSweep == 0 || now - _lastToolSweep > 1500))
             {
                 _lastToolSweep = now;
                 HideToolWindows();
                 Raise();
             }
-            if (_embedAt != 0 && now - _embedAt >= 8000) _embedAt = 0;
+            if (_embedAt != 0 && now >= _embedAt && now - _embedAt >= 8000) _embedAt = 0;
 
             // 常驻压制：模拟器主窗 / 工具栏 / qemu·netsimd 控制台黑窗。
             // 每轮要枚举全桌面窗口若干次，开销不小 —— 之前 120ms 一轮持续 90 秒，
             // 会明显拖慢整机（用户反馈「整个系统卡顿」）。实际上窗口已经嵌入后
             // 根本不需要这么频繁：开机前 10 秒 250ms 抓闪窗，之后 1500ms 兜底即可。
             // game 模式（_perfMode）下进一步降到 3000ms，把 CPU 全留给安卓渲染。
+            bool inBootSweep = _bootHideStart != 0 && now >= _bootHideStart && now - _bootHideStart < 10000;
             long sweepGap;
-            if (_perfMode) sweepGap = (now - _bootHideStart < 10000) ? 300 : 3000;
-            else sweepGap = (now - _bootHideStart < 10000) ? 250 : 1500;
-            if (_quiet && now - _bootHideSweep > sweepGap)
+            if (_perfMode) sweepGap = inBootSweep ? 300 : 3000;
+            else sweepGap = inBootSweep ? 250 : 1500;
+            if (_quiet && (_bootHideSweep == 0 || now - _bootHideSweep > sweepGap))
             {
                 _bootHideSweep = now;
                 QuietSweep();
@@ -1493,7 +1502,7 @@ public class ApkAgent
                 // 所以断线后继续「守」一会儿，直到最后一段时间没有模拟器进程。
                 if (sock == null)
                 {
-                    if (Environment.TickCount > _lingerUntil) break;
+                    if (TickMs() > _lingerUntil) break;
                     // 模拟器都退干净了就不用再守
                     if (!AnyEmulatorProcess() && FindEmulator() == IntPtr.Zero) break;
                     Thread.Sleep(120);
@@ -1507,7 +1516,7 @@ public class ApkAgent
                 {
                     try { sock.Close(); } catch { }
                     sock = null;
-                    if (_quiet) { _lingerUntil = Environment.TickCount + 180000; continue; }
+                    if (_quiet) { _lingerUntil = TickMs() + 180000; continue; }
                     break;
                 }
                 rx.Append(Encoding.UTF8.GetString(buf, 0, n));
@@ -1520,6 +1529,14 @@ public class ApkAgent
                     rx.Remove(0, nl + 1);
                     if (line.Length == 0) continue;
 
+                    // 回环端口只应接受父进程（ApkStart）的指令：每条请求必须带本次会话
+                    // 启动时生成的随机 token，防止同用户会话的其他进程接管窗口操作（上游 #186）。
+                    string expectedToken = token ?? "";
+                    if (expectedToken.Length == 0 || S(line, "token") != expectedToken)
+                    {
+                        Reply(sock, "{\"ok\":false,\"error\":\"unauthorized\"}");
+                        continue;
+                    }
                     string cmd = S(line, "cmd");
                     if (cmd == "scope")
                     {
@@ -1558,7 +1575,7 @@ public class ApkAgent
                             if (!IsOurWindow(_emu)) _emu = FindEmulator();
                             bool ok = Embed(_host, _emu)
                                 && Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
-                            _embedAt = ok ? Environment.TickCount : 0;
+                            _embedAt = ok ? TickMs() : 0;
                             _lastToolSweep = 0;
                             Reply(sock, WindowReply(ok));
                         }
@@ -1646,7 +1663,7 @@ public class ApkAgent
                         {
                             _quiet = true;
                             _bootHideSweep = 0;
-                            _bootHideStart = Environment.TickCount;
+                            _bootHideStart = TickMs();
                             QuietSweep();
                         }
                         else
@@ -1654,6 +1671,7 @@ public class ApkAgent
                             // 保留窗口不动，只把控制台黑窗再压一遍（关掉 quiet 一般是因为
                             // 用户想自己看一眼模拟器窗口，见设置 startVisible）。
                             _quiet = false;
+                            _bootHideStart = 0;
                             HideConsoleWindows();
                         }
                         Reply(sock, "{\"ok\":true}");
@@ -1664,8 +1682,8 @@ public class ApkAgent
                         // 避免宿主销毁时 Windows 把它重新挂到桌面、恢复成顶层可见窗口
                         // （用户看到的「凭空冒出一个 Android Emulator 黑窗」就是这么来的）。
                         _quiet = true;
-                        _bootHideStart = Environment.TickCount;
                         _bootHideSweep = 0;
+                        _bootHideStart = 0;
                         bool parked = ParkEmulator();
                         Reply(sock, WindowReply(parked));
                     }
@@ -1685,7 +1703,7 @@ public class ApkAgent
             {
                 try { sock.Close(); } catch { }
                 sock = null;
-                if (_quiet) { _lingerUntil = Environment.TickCount + 180000; continue; }
+                if (_quiet) { _lingerUntil = TickMs() + 180000; continue; }
                 break;
             }
             catch (Exception) { }
@@ -1697,4 +1715,4 @@ public class ApkAgent
 '@
 
 Add-Type -TypeDefinition $src
-[ApkAgent]::Serve($Port)
+[ApkAgent]::Serve($Port, $Token)

@@ -439,6 +439,23 @@ async function main() {
       noRetryPromise(e);
       noSwitch(f);
     });
+    await test('JNI No implementation found 不误诊为缺少设备原生库，也不清缓存重试', async () => {
+      const crash = 'java.lang.UnsatisfiedLinkError: No implementation found for void com.netease.nis.wrapper.MyJni.load(java.lang.Object) '
+        + '(tried Java_com_netease_nis_wrapper_MyJni_load and Java_com_netease_nis_wrapper_MyJni_load__Ljava_lang_Object_2)';
+      const original = Object.assign(new Error('会自动切换到兼容镜像后重试'), { code: 'APP_CRASHED', crash });
+      const f = fixture({ custom: true, abis: 'x86_64', bridge: '0', launchError: original });
+      store.upsertApp({ package: PKG, abis: ['x86_64'] });
+      const e = await rejection(() => withClock(() => f.installer.launch(PKG)));
+      assert.equal(e.code, 'APP_CRASHED');
+      assert.equal(e.cause, original);
+      assert.match(e.message, /No implementation found|没有实现/);
+      assert.match(e.message, /不是缺少设备原生库/);
+      assert(!/会自动切换|缺少设备原生库（/.test(e.message), '不能误报缺少原生库或承诺自动切换镜像');
+      assert.equal(f.calls.start, 1);
+      assert.equal(f.calls.cache, 0, 'JNI 缺实现清缓存无意义');
+      noRetryPromise(e);
+      noSwitch(f);
+    });
     await test('没有原始崩溃证据时不谎称 ARM 故障/切换/重试，也不误报为启动慢', async () => {
       const original = Object.assign(new Error('会自动切换到兼容镜像后重试'), { code: 'APP_CRASHED' });
       const f = fixture({ launchError: original });

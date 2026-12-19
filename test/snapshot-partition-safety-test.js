@@ -223,7 +223,7 @@ function fixture(t, { canEmbed = true } = {}) {
     fs: tempFs, path, os: host, crypto: require('node:crypto'), net: { connect: forbidden },
     child_process: childProcess, './store': store, './provision': { Provisioner },
     './gpu': { probe: async () => state.gpuInfo },
-    './process-owner': processOwner, './adb': { AdbClient, isUnauthorizedError: () => false },
+    './process-owner': processOwner, './adb': { AdbClient, isUnauthorizedError: () => false, isTransientBootStateError: () => false },
     './instance-adb': {
       route: () => ({ isChild: false, port: 5044, adbPath: p.adbExe }),
       assertReady() {},
