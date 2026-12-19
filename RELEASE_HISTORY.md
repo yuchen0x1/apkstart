@@ -1,6 +1,31 @@
 # 正式发布历史与交付记录
 
-更新：2026-11-23。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+更新：2026-12-19。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+
+## v0.12.3 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.3)：GitHub API 显示 `published_at = 2026-12-19T14:32:34Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `a970d47fa979bad2dbbbd522601cc33f734506f5`，目标提交 `ba89c0e87d20adf3dea2b40e61ffe4a6fb636dbb`（PR [#45](https://github.com/yuchen0x1/apkstart/pull/45) squash 合并），与远程 `main` 一致。
+- [Release 流水线 50498684471](https://github.com/yuchen0x1/apkstart/actions/runs/50498684471)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功。
+- 本版修复 open issue [#44](https://github.com/yuchen0x1/apkstart/issues/44)（ADB 服务恢复失败 / ECONNREFUSED 5044：真实回环握手判定就绪、端口抢占退避重试、注册失败分类重启），并同步上游 0.6.7 的安装降级、JNI 误诊、WinAgent 回环鉴权与 ZIP 解压上限修复，同时修复 0.12.2 合并后主分支单测夹具回归。实现边界见 [CHANGELOG](CHANGELOG.md)、[发行说明](.github/release-notes-v0.12.3.md) 与 [上游问题审计](docs/UPSTREAM-ISSUES-AUDIT.md)。
+
+### 正式资产逐项核对
+
+已从正式 Release 下载四项清单元数据，并核对 GitHub API 返回的字节数、`sha256:` digest 与 `uploaded` 状态。`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过，`latest.json` 经 `verifyLatestManifest` 校验通过；四项程序资产 digest 与 `SHA256SUMS` 及清单逐项一致；便携 zip 143.16 MiB，低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.3-win64-portable.zip` | 150112797 | `f1af433853d102f22a01f9788395bcacb1eeefb94c19204b76d802940c78273d` |
+| `ApkStart-0.12.3-Setup.exe` | 121490121 | `ca1c1f28d9983b902dfcc21e6c6c4fa7c98e2c2f8b4af98bea53b86ecdb0a545` |
+| `ApkStart-0.12.3-x86_64.AppImage` | 135470901 | `6e3d0539b42827d1ffecccc55c065a982a5699b0821b6c4c669c44f96a961ece` |
+| `ApkStart-0.12.3-amd64.deb` | 109221056 | `428799efbbe7f71c6b45ade339423d71251c3545a529ea2e89d36743e14841ed` |
+| `ApkStart-update.json` | 628 | `f870334489c54392a4ca928da0e6ae324af6187fe1137244e05a17e1ef50e5e6` |
+| `ApkStart-update.json.sig` | 64 | `d0bddb4914e76f2da5b7240ccd620c9838d929f337867d113ebd90204fe6a9b7` |
+| `SHA256SUMS` | 384 | `ce0a2abff5440e5e8fc82d4a66deb50184bef702a5e5a895abad73ef92c42bf3` |
+| `latest.json` | 7377 | `7bcc3ff02b6f29bffa3088a7a24d902388dd0020ad71d618130aad21c4f7f265` |
+
+- 本地验证：`ELECTRON_OVERRIDE_DIST_PATH` 占位下完整 `npm test` 退出码 0；Windows PowerShell 代理/所有权/钩子/原生窗口脚本测试通过。真实 Electron 打包与界面验证由上述发布流水线完成。
+- 未下载并运行安装程序或执行真实升级，未在 issue #44 报告者机器或真实 Android 客机/WHPX/GPU 环境复验；上述结果证明构建、签名与发布资产完整性，不证明安装、升级、回滚或设备运行成功。上游提交 `20b891b`（F11 独立窗口）未移植，上游 #209 NSIS 自更新与本仓库实现不同未在真实升级验证。
 
 ## v0.10.7 · 已正式发布并核验
 
