@@ -6,7 +6,7 @@
 ## 一、实际修改文件
 
 **修改（13）**：`.github/workflows/ci.yml`、`CHANGELOG.md`、`README.md`、`build/pack.js`、
-`docs/ARCHITECTURE.md`、`package.json`、`src/core/store.js`、`src/i18n/en-US.json`、
+`docs/ARCHITECTURE.md`、`package.json`、`src/core/store.js`、`src/i18n/en-US.jsonon`、
 `src/main.js`、`src/preload.js`、`src/ui/app.js`、`src/ui/index.html`、`src/ui/style.css`。
 
 **新增模块（核心）**：
@@ -16,7 +16,7 @@
 - `src/core/system-providers/`：`base-provider`、`google-provider`(emulator-provider 覆盖)、
   `aosp-provider`(emulator-provider 覆盖)、`lineage-provider`、`bliss-provider`、
   `android-x86-provider`、`custom-provider`、`qemu-iso-provider`、`qemu-backend`、`index`。
-- `system-catalog/catalog.json`（部署位置）与 `src/system-catalog/catalog.json`（随包内置索引）。
+- `system-catalog/catalog.json`（部署位置）与 `src/system-catalog/catalog.jsonon`（随包内置索引）。
 
 **新增测试（4）**：`test/system-catalog-test.js`、`test/system-providers-test.js`、
 `test/system-task-manager-test.js`、`test/build-size-test.js`（已加入 `npm test` 链）。

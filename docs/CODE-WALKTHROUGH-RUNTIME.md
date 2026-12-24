@@ -90,7 +90,7 @@ main.js ──> engine.js ──> provision.js ──> sources.js ──> versio
 
 ### 坑点与不变量
 
-- **Gitee 单文件 100MiB**（172-204 注释、`.github/release.yml:36-44,78-100`）：超限就切 `.part1/.part2`；`updater._downloadParts` 负责拼回。
+- **Gitee 单文件 100MiB**（172-204 注释、`.github/workflows/release.yml:36-44,78-100`）：超限就切 `.part1/.part2`；`updater._downloadParts` 负责拼回。
 - **Gitee 资产条目没有 `size`**（198-201）：所以「完整性」只要求「分片连续 + 每片有地址」，不能要求 `size>0`；大小未知时进度按已收字节显示。
 - **源码包 `v1.2.3.zip` / `.tar.gz` 会混进资产**（313-316）：靠 `^ApkStart` 白名单挡掉，`\.zip$` 这种后缀匹配会把源码包当更新包下下来。
 - **镜像只能套 GitHub 地址**（366-369、385-390）：ghfast / gh-proxy 只代理 GitHub，拼 Gitee 只会 403，白测一次速。
