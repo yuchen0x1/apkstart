@@ -2,6 +2,34 @@
 
 更新：2026-12-30。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
 
+## v0.12.5 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.5)：GitHub API 显示 `published_at = 2026-12-30T14:43:42Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `5157d4f5c2d801052f3a9dd620b736476b1fcfdb`，目标提交 `12aafd701bff7fabb8022f26d8cf2b556f7937ed`（PR [#48](https://github.com/yuchen0x1/apkstart/pull/48) squash 合并），发布时与远程 `main` 一致。
+- [Release 流水线 52771541336](https://github.com/yuchen0x1/apkstart/actions/runs/52771541336)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功；[PR #48 检查](https://github.com/yuchen0x1/apkstart/pull/48)的 CI、CodeQL、Dependency review 与 UI 夹具均通过。
+- 内容：修复 Android `/data` ext4 扩容前未检查、FBE 标记恢复不稳定、旧 qcow2 覆盖层风险与启动日志误诊——已有 userdata 与新建 seed 在 `resize2fs` 前统一执行 `e2fsck -fy`（接受离线状态 0/1/2）；ext4 容量不足且存在 `.qcow2` 时失败关闭、不改基础镜像也不删除覆盖层；诊断新增 `DATA_PARTITION_FULL` 并收紧 `SNAPSHOT`。实现边界见 [CHANGELOG](CHANGELOG.md)、[发行说明](.github/release-notes-v0.12.5.md) 与 [上游问题审计](docs/UPSTREAM-ISSUES-AUDIT.md)。
+- 分支清理：远程仅保留 `main`；已合并的临时分支 `fix/upstream-217-data-safety-v0.12.5`（本地与远程）已删除。
+- Issue 处理：上游 [#217](https://github.com/RoutineMiku/apkstart/issues/217) 为部分覆盖、未在报告者设备复验；上游 [#219](https://github.com/RoutineMiku/apkstart/issues/219) 已有退出清理与所有权保护但缺少现场信息，未新增修改；上游 [#218](https://github.com/RoutineMiku/apkstart/issues/218) 仅截图、信息不足；本仓库 [#46](https://github.com/yuchen0x1/apkstart/issues/46)（TCG 访问冲突）尚未复现，保持开放并保留维护者排查回复。未关闭任何未复验问题。
+- 本地验证：完整 `npm test` 退出码 0；`node --test test/snapshot-partition-safety-test.js` 83/83、`node test/auto-test.js` 117/117；`npm run readme:check`、`node --test test/release-notes-test.js test/readme-test.js` 通过。PowerShell 受本机执行策略限制的脚本用例按原样跳过，不计为通过。
+- 安全核查：GitHub Dependabot、Code Scanning、Secret Scanning 开放告警均为 0；本轮未改依赖。`npm audit` 因本机访问 npm registry 的 TLS 连接未完成，未据此宣称 0 漏洞。
+
+### 正式资产逐项核对
+
+已从正式 Release 下载四项清单元数据并核对 GitHub API 的字节数、`sha256:` digest 与 `uploaded` 状态。`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过；`latest.json` 经 `verifyLatestManifest` 校验通过（version `0.12.5`，4 个程序资产），各项大小、SHA-256 与 `SHA256SUMS`、GitHub API 及下载链接逐项一致，旧版客户端可据此收到 v0.12.5 更新提示。便携 zip 150378643 字节（约 143.41 MiB），低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.5-win64-portable.zip` | 150378643 | `6abd70f228d25cad8b17acd0e3755a8a930f8d3dc49487df5477f64352c292ef` |
+| `ApkStart-0.12.5-Setup.exe` | 121696817 | `33513ca8706594dfd40f18457c62523bf8198023eff9d07ffe9b8c2fd592b8f7` |
+| `ApkStart-0.12.5-x86_64.AppImage` | 135572756 | `f0483128e5715599e63777db7d6725e56c45c87963c7798aefeef1493efe65b5` |
+| `ApkStart-0.12.5-amd64.deb` | 109252844 | `9a7067100755d2b029bf1d90b5a8645cb404cf03762640baf631f7e35333e2cf` |
+| `ApkStart-update.json` | 628 | `1f8a3b2da073983067cb0b76f989c50e4bebdadc2bbb9232410881afb3af6552` |
+| `ApkStart-update.json.sig` | 64 | `942ee493a43a6f613527d408717a2ffa18277424913b63b3f6c0b0c02fde4249` |
+| `SHA256SUMS` | 384 | `2265f7a154adc1a0e74e7702cb3fa3aaec20c0bd02ff1f0a5c56c496a06d94e3` |
+| `latest.json` | 6412 | `90e92506cb9cfba45868dded4a68de352324f2ed8222b91b1353e0136adad2e6` |
+
+- 未下载运行安装程序，未执行真实升级，也未在报告者 Android 34 / WHPX / swangle 环境或 #46 的 TCG 环境复验；上述结果证明构建、签名、清单与发布资产完整性，不证明安装、升级或设备运行成功。
+
 ## v0.12.4 · 已正式发布并核验
 
 - [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.4)：GitHub API 显示 `published_at = 2026-12-30T13:30:26Z`，`isDraft = false`、`isPrerelease = false`。
