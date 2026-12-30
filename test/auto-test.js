@@ -206,6 +206,10 @@ async function withStartFixture(run) {
     assert(doctor.diagnose(['panic: AVD apkstart is already running']).code === 'AVD_LOCK');
     assert(doctor.diagnose(['non-ASCII path is not supported']).code === 'NON_ASCII');
     assert(doctor.diagnose(['random line']).code === 'UNKNOWN');
+    const fullData = doctor.diagnose(['init_user0_failed: vold user initialization failed', 'E/libc: No space left on device']);
+    assert(fullData.code === 'DATA_PARTITION_FULL', `/data 空间故障应优先识别，实际 ${fullData.code}`);
+    assert(doctor.diagnose(['No space left on device while downloading an image']).code === 'DISK_FULL',
+      '只有 ENOSPC 时仍应诊断为一般磁盘空间不足');
     // 现场日志（User 0.6.7）：Vulkan 不兼容 + Guest Angle 不支持，必须归到图形后端
     assert(doctor.diagnose(['ERROR | Failed to create Vulkan instance. Error VK_ERROR_INCOMPATIBLE_DRIVER.']).code === 'GPU_INIT');
     // "Platform does not support Guest Angle" 是 INFO（换宿主 ANGLE 渲染），不是致命错误：
@@ -218,6 +222,12 @@ async function withStartFixture(run) {
     assert(doctor.diagnose(['UpdateLayeredWindowIndirect failed']).code === 'UNKNOWN',
       'Qt 窗口合成警告不能触发 GPU 降级');
     assert(doctor.notes(['UpdateLayeredWindowIndirect failed']).some((t) => /窗口合成警告/.test(t)));
+    assert(doctor.diagnose(['INFO | Loading snapshot apkstart']).code === 'UNKNOWN',
+      '普通快照日志不能误报损坏');
+    assert(doctor.diagnose(['INFO | Saving state snapshot apkstart']).code === 'UNKNOWN',
+      '正常保存快照不能误报损坏');
+    assert(doctor.diagnose(['ERROR | Failed to load snapshot apkstart']).code === 'SNAPSHOT',
+      '明确的快照加载失败仍应识别');
   });
 
   await test('日志诊断：emulator 以 0xC0000005 退出判为进程访问冲突，不武断归咎显卡', () => {

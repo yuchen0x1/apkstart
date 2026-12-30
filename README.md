@@ -22,7 +22,7 @@
 </p>
 
 <!-- version:start -->
-> 当前版本：**0.12.4**（2026-12-30）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
+> 当前版本：**0.12.5**（2026-12-30）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
 <!-- version:end -->
 
 ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载和管理所需的 Android 运行时，
@@ -46,16 +46,16 @@ ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载
 [查看 GitHub 当前正式发行及分平台下载](https://github.com/yuchen0x1/apkstart/releases/latest)
 
 <!-- latest:start -->
-### v0.12.4
+### v0.12.5
 
-> 修复构建依赖中 GitHub 已报告的高危 tar 解包漏洞与 semver 正则拒绝服务漏洞，并吸收 Electron 45.8.2 维护更新；现有 Windows / Linux 用户可通过应用内更新提示升级。
+> 修复 Android /data ext4 扩容前检查不完整、旧 qcow2 覆盖层风险与启动日志误诊；保留用户数据，只有可验证的安全路径才继续启动。
 
-- **tar 解包器**：将构建工具链传递依赖从 `7.5.23` 固定到 `8.2.3`，修复符号链接目录逃逸、PAX 解析差异、解压资源耗尽等 GitHub Dependabot 已报告问题。ApkStart 本身使用自有 ZIP 校验与解压逻辑，不直接调用该 tar 包。
-- **semver**：将构建工具链使用的 semver 7 升到 `7.8.6`，修复范围解析中的正则拒绝服务问题；保留未受此告警影响的 semver 5 / 6 消费者各自依赖。
-- **Electron**：升级至 `45.8.2`，合并 Dependabot PR #43；该更新通过 Windows Node 22 / 24、Linux Node 22、Electron UI fixture 与 CodeQL 检查。
-- 保持现有 Ed25519 签名更新清单与跨平台安装资产发布链路；发布工作流生成面向旧客户端的更新元数据。
-- **清理无用工作流**：删除 `.github/workflows/branch-governance.yml`（每周一仅把只读审计表写进 Actions 运行摘要，无任何文档或流程依赖）；`ci.yml`、`ui.yml`、`release.yml`、`codeql.yml`、`dependency-review.yml` 保持不变。
-- `npm audit` 的本地完整依赖树报告 0 个漏洞；完整 Windows / Linux 测试、UI fixture 与 CodeQL 需以本版本的 GitHub Actions 运行记录为准。
+- **扩容前先检查 ext4**：现有 userdata 和新建 seed 均先运行 `e2fsck -fy`，接受 exit 0（干净）、1（已修复）和 2（已修复且建议重启，对象为尚未启动的离线镜像），再执行 `resize2fs`；检查失败时停止启动。
+- **扩容失败恢复 FBE 标记**：已有 userdata 在 e2fsck 或 resize 失败时仍通过 `finally` 恢复 ENCRYPT 特性位；校验失败不会放行模拟器启动。
+- **保护 qcow2 覆盖层**：检测到 ext4 容量不足且存在 `userdata-qemu.img.qcow2` 时，不修改 backing image、不删除 overlay，并以明确错误停止启动，避免破坏已有数据或快照语义。
+- **快照诊断收紧**：只有明确的快照加载失败 / 损坏文本才归类为 SNAPSHOT；普通快照名称、加载提示与保存日志不再误报。
+- **/data 空间故障诊断**：`init_user0_failed` 与 `ENOSPC` 同时出现时优先提示 Android 用户数据分区问题；单独的 ENOSPC 仍按一般磁盘不足处理。
+- 增加分区扩容顺序、e2fsck 失败后数据与 FBE 保留、qcow2 overlay 双层不变，以及快照 / ENOSPC 诊断回归测试。
 <!-- latest:end -->
 
 完整发行历史见 [发行说明](docs/releases/release-notes.md)；开发变更记录见 [CHANGELOG.md](CHANGELOG.md)。

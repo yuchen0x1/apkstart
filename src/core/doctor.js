@@ -717,6 +717,16 @@ const RULES = [
     hint: '仅凭退出码无法确认具体缺少哪个组件。请先校验运行时文件；只有提示缺少 MSVCP140 或 VCRUNTIME，或体检确认 VC++ 运行库缺失时，再修复微软 VC++ 2015-2022 x64 运行库。',
   },
   {
+    code: 'DATA_PARTITION_FULL',
+    // Android 的 init_user0_failed 常由 /data ext4 仍停留在 seed 容量引起；
+    // 若还有 ENOSPC，则可区别于宿主机磁盘真的写满。不能仅凭一条 ENOSPC 就推断。
+    re: /init_user0_failed[\s\S]{0,800}(?:No space left on device|ENOSPC)|(?:No space left on device|ENOSPC)[\s\S]{0,800}init_user0_failed/i,
+    title: '安卓 /data 文件系统空间不足或未扩容成功',
+    hint: '启动日志同时出现 init_user0_failed 与 ENOSPC，表示安卓用户数据分区无法写入。'
+      + 'ApkStart 会在启动前检查 ext4 容量并阻止不安全启动；请先检查「设置 → 性能与资源 → 数据分区」，'
+      + '确认所在磁盘有足够空间。若现有数据仍失败，请先备份并导出诊断报告，不要删除 userdata 或 qcow2 覆盖层。',
+  },
+  {
     code: 'DISK_FULL',
     re: /No space left|disk full|not enough space|磁盘空间不足/i,
     title: '磁盘空间不足，无法启动安卓',
@@ -754,7 +764,8 @@ const RULES = [
 
   {
     code: 'SNAPSHOT',
-    re: /snapshot|Quick Boot|ram\.img|Saving state/i,
+    // 只匹配模拟器明确报告的加载失败，不把正常快照名、保存或目录信息当故障。
+    re: /does not have the requested snapshot|Failed to load snapshot|snapshot (?:is )?(?:corrupt|invalid|damaged)|corrupt snapshot/i,
     title: '快速启动快照损坏',
     hint: '已自动丢弃旧快照走冷启动；下一次正常退出会重新生成快照。',
   },
@@ -779,6 +790,11 @@ function compactLog(lines, maxLine = 300) {
 /** 把日志翻译成 {code,title,hint}，供 UI 展示与自动重试决策 */
 function diagnose(lines) {
   const text = compactLog(lines).slice(-24000);
+  // 这两个信号可能相隔很多行；以整段日志组合判断，避免固定距离窗口漏报。
+  if (/init_user0_failed/i.test(text) && /(?:No space left on device|ENOSPC)/i.test(text)) {
+    const r = RULES.find((rule) => rule.code === 'DATA_PARTITION_FULL');
+    return { code: r.code, title: r.title, hint: r.hint };
+  }
   for (const r of RULES) {
     if (r.re.test(text)) return { code: r.code, title: r.title, hint: r.hint };
   }

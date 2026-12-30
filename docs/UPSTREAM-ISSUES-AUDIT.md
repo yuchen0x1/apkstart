@@ -4,6 +4,25 @@
 >
 > **已修**：当前代码有明确修复和回归覆盖。**本轮新修**：在 0.10.4 中新增。**部分**：有诊断、降级或安全兜底，但仍需要对应 APK、硬件或系统复验。**平台/功能边界**：不是当前 Windows/Linux x86_64 内置后端能承诺的功能。
 
+## 2026-12-30 上游同步（v0.12.5）
+
+本次复核上游 `main` 仍为 [`4d3dba4`](https://github.com/RoutineMiku/apkstart/commit/4d3dba4daeaa829159ce68f013f2791d4d6a89e3)（0.6.7），自 2026-12-19 审计后没有新的主线提交。新增开放报告集中在 12 月 24–25 日：#217、#218、#219。
+
+### 上游开放 Issue 核对（截至 2026-12-30）
+
+| 上游问题 | 当前核对结果 | 证据与验收边界 |
+|---|---|---|
+| [#217 v0.6.7 安卓无法开机（`init_user0_failed`、ext4 仅 64MB）](https://github.com/RoutineMiku/apkstart/issues/217) | **部分覆盖，未在报告者设备复验** | 本仓库 `ensureDataPartition()` 现在对已有 userdata 与新建 seed 均在 `resize2fs` 前执行 `e2fsck -fy`，接受 0/1/2；已有 userdata 的加密位清除与恢复放在 `try/finally`，e2fsck 失败也恢复 ENCRYPT 位并阻止启动；ext4 容量不足且存在 `.qcow2` 时停止修改基础镜像和 overlay，提示备份后走修复流程；诊断新增 `DATA_PARTITION_FULL`（`init_user0_failed` + ENOSPC 同时出现），并收紧 `SNAPSHOT` 只匹配明确的加载失败/损坏文本。注：上游称新建 seed 不是 clean 状态，本仓库 `buildEmptyExt4` 自建 seed 会将 `s_state` 写为 clean，但本版仍统一先检查。 |
+| [#219 退出后 qemu-system-x86_64 残留](https://github.com/RoutineMiku/apkstart/issues/219) | **既有保护，未新增修改** | 报告未填写 ApkStart 版本、Windows 版本与虚拟化环境。本仓库已有 `before-quit` 退出清理、runtime 进程所有权校验，以及 `test/quit-lifecycle-test.js`、`test/runtime-ownership-test.js` 覆盖；未取得报告者环境日志，不能宣称该现场已修复。 |
+| [#218 占用空间大](https://github.com/RoutineMiku/apkstart/issues/218) | **信息不足** | 正文仅有磁盘占用截图，无版本、目录大小明细或可操作诉求；运行时、系统镜像、AVD 与应用的占用说明已在 README 中提供，本轮未改动。 |
+| [#46 TCG 访问冲突](https://github.com/yuchen0x1/apkstart/issues/46)（本仓库） | **保持开放** | 仍为 Windows 10 无可用硬件加速下 Android 34 ARM 转译镜像的 `0xC0000005`，尚未复现；已有诊断与排查指引，不宣称本次修复。 |
+
+### 本轮实现与验证边界
+
+- 修改 `src/core/emulator.js`、`src/core/doctor.js`，回归见 `test/snapshot-partition-safety-test.js`、`test/auto-test.js`。
+- 本地完整 `npm test` 退出码 0；专项 `node --test test/snapshot-partition-safety-test.js` 83 项通过，`node test/auto-test.js` 117 项通过。PowerShell 原生/受策略限制的脚本用例按本机环境跳过，不计为通过。
+- 未在报告者的 Android 34 / WHPX / swangle 环境复验，未自动删除或重建任何用户 `.qcow2` 或 unknown userdata；不替上游关闭 Issue。
+
 ## 2026-12-19 上游同步（v0.12.3）
 
 本次复核上游 `main` 为 [`4d3dba4`](https://github.com/RoutineMiku/apkstart/commit/4d3dba4daeaa829159ce68f013f2791d4d6a89e3)（2026-12-15 21:58 +0800，`release: 0.6.7`）。自上次基线 `16790dd`（0.6.6）起上游新增 6 个提交：`59ba430`（shell:open scheme 校验）、`5dd063b`（ZIP 解压输出上限与声明大小校验）、`5483bec`（开机隐藏窗状态与计时）、`20b891b`（embed/park 查找已嵌入画面窗口）、`6f093fb`（发布资产构建来源证明）、`4d3dba4`（0.6.7：安装 `-d`、独立窗口 `_detachedMode`、虚拟化检测、WinAgent token、手册与商店文档）。

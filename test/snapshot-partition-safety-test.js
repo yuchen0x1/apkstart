@@ -112,7 +112,7 @@ function fixture(t, { canEmbed = true } = {}) {
   };
   const owner = { pid: 1234, started: 'fixture-birth', owned: true };
   const state = {
-    owner, healthy: true, saveOk: true, toolFailure: null, noResize: false,
+    owner, healthy: true, saveOk: true, toolFailure: null, noResize: false, e2fsckStatus: 0,
     startupLines: [], accel: { ok: true, kind: 'whpx' }, gpuInfo: null,
   };
   const processOwner = {
@@ -157,7 +157,10 @@ function fixture(t, { canEmbed = true } = {}) {
         sizes.set(args[3], Number(args[4]));
       } else if (/resize2fs(?:\.exe)?$/.test(exe)) {
         if (!state.noResize) setFsBytes(args[0], sizes.get(args[0]) || fs.statSync(args[0]).size);
-      } else assert.match(exe, /e2fsck(?:\.exe)?$/);
+      } else {
+        assert.match(exe, /e2fsck(?:\.exe)?$/);
+        return { status: state.e2fsckStatus, stdout: state.e2fsckStatus ? 'synthetic filesystem repaired' : '', stderr: '' };
+      }
       return { status: 0, stdout: '', stderr: '' };
     },
     spawn(exe, args, options) {
@@ -511,6 +514,21 @@ test('exit-zero resize that did not grow ext4 is rejected, not treated as succes
   assert(!fs.existsSync(f.image));
 });
 
+test('undersized ext4 with qcow2 overlay is fail-closed without changing either layer', async (t) => {
+  const f = fixture(t);
+  const before = f.existing(64 * MB);
+  const overlay = f.put(f.image + '.qcow2', 'private overlay');
+  f.prepareStart();
+  const result = await f.emu.start({ headless: true });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'DATA_PARTITION_RESIZE_FAILED');
+  assert.equal(result.data.reason, 'qcow2-overlay');
+  assert.deepEqual(fs.readFileSync(f.image), before);
+  assert.equal(fs.readFileSync(overlay, 'utf8'), 'private overlay');
+  assert.equal(f.calls.tools.length, 0);
+  assert.equal(f.calls.spawn.length, 0);
+});
+
 for (const kind of ['unknown raw data', 'qcow2 overlay']) {
   test(`${kind} is preserved and never implicitly rebuilt or wiped`, async (t) => {
     const f = fixture(t);
@@ -549,21 +567,57 @@ for (const failure of ['qemu', 'resize', 'encrypt']) {
   });
 }
 
-test('dirty existing ext4 repairs once before verified growth, never adds wipe', async (t) => {
+test('existing ext4 is checked before resize and preserves data without wipe', async (t) => {
   const f = fixture(t);
   const before = f.existing();
-  let resizeCalls = 0;
-  f.state.toolFailure = (tool) => tool === 'resize2fs.exe' && ++resizeCalls === 1
-    ? { status: 1, stderr: 'Please run e2fsck first' } : null;
   f.prepareStart();
   const result = await f.emu.start({ headless: true, probe: async () => 'ok' });
   assert.equal(result.ok, true);
-  assert.equal(resizeCalls, 2);
-  assert.equal(f.calls.tools.filter(({ exe }) => /e2fsck\.exe$/.test(exe)).length, 1);
+  assert.deepEqual(f.calls.tools.map(({ exe }) => path.basename(exe)), [
+    'e2fsck.exe', 'qemu-img.exe', 'resize2fs.exe',
+  ]);
   assert.equal(f.calls.spawn.length, 1);
   assert(!f.calls.spawn[0].args.includes('-wipe-data'));
   assert.equal(f.userdata.fsBytes(f.image), f.sizes.get(f.image));
   assert.deepEqual(fs.readFileSync(f.image).subarray(2048), before.subarray(2048));
+});
+
+test('fresh seed runs e2fsck before resize2fs and accepts clean status', async (t) => {
+  const f = fixture(t);
+  f.state.e2fsckStatus = 0;
+  f.prepareStart();
+  const result = await f.emu.start({ headless: true, probe: async () => 'ok' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(f.calls.tools.map(({ exe }) => path.basename(exe)), [
+    'qemu-img.exe', 'e2fsck.exe', 'resize2fs.exe',
+  ]);
+  assert.equal(f.userdata.fsBytes(f.image), f.sizes.get(f.image));
+  assert.equal(fs.readFileSync(f.image).readUInt32LE(1024 + 0x60) & 0x10000, 0x10000);
+});
+
+test('e2fsck exit 2 after repair is accepted for offline userdata', async (t) => {
+  const f = fixture(t);
+  f.state.e2fsckStatus = 2;
+  f.prepareStart();
+  const result = await f.emu.start({ headless: true, probe: async () => 'ok' });
+  assert.equal(result.ok, true);
+  assert.equal(f.userdata.fsBytes(f.image), f.sizes.get(f.image));
+  assert.equal(fs.readFileSync(f.image).readUInt32LE(1024 + 0x60) & 0x10000, 0x10000);
+});
+
+test('e2fsck failure on an existing ext4 restores FBE and blocks startup', async (t) => {
+  const f = fixture(t);
+  const before = f.existing();
+  f.state.toolFailure = (tool) => tool === 'e2fsck.exe'
+    ? { status: 4, stderr: 'synthetic uncorrectable filesystem error' } : null;
+  f.prepareStart();
+  const result = await f.emu.start({ headless: true });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'DATA_PARTITION_RESIZE_FAILED');
+  assert.equal(f.calls.spawn.length, 0);
+  const after = fs.readFileSync(f.image);
+  assert.deepEqual(after.subarray(2048), before.subarray(2048));
+  assert.equal(after.readUInt32LE(1024 + 0x60) & 0x10000, 0x10000);
 });
 
 test('first creation succeeds only after size validation and preserves explicit worth=false', async (t) => {
