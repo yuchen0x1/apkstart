@@ -54,7 +54,9 @@ function manager(p) {
   await test('磁盘增长超过32MiB仍保持安装器运行，不能确认完成', async () => {
     const { p, backend } = isoProvider();
     const task = new SystemTask({ systemId: p.id });
-    const running = p.install(task, { installWaitMs: 100 });
+    // 只验证「中止即 interrupted」；超时路径由下方独立用例覆盖。等待窗口过短会在
+    // 慢速/高负载 runner 上先超时返回 needsUserInstall，导致误报（CI Node 24 实测）。
+    const running = p.install(task, { installWaitMs: 10000 });
     await until(() => task.status === STATUS.AWAITING_CONFIRMATION);
     fs.truncateSync(p.diskPath(), 34 * 1024 * 1024);
     await delay(5);
