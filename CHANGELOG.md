@@ -9,6 +9,26 @@ ApkStart 的版本变更记录。每个版本的完整发行说明见 GitHub Rel
 
 ### 变更
 
+## [0.12.6] — 2026-12-30
+
+> 全量复核上游 142 条开放 Issue，并补充数据损坏、快照锁超时、ADB 离线与模拟器快速失败的启动诊断；快照锁清理覆盖 `snapshot.lock.lock`。
+
+### 改进
+
+- **数据分区损坏诊断**：内核日志出现 `dm-verity ... corrupted` 或 `device-mapper: verity ... corrupted` 时归类为 `DATA_CORRUPT`，提示先备份、再在「运行时」页重置安卓数据；正常的 `androidboot.veritymode=enforcing` 不会误报。
+- **快照操作锁超时诊断**：模拟器报 `A snapshot operation for ... is pending and timeout has expired` 时归类为 `SNAPSHOT_PENDING`，不再落入 `UNKNOWN` 或误报成快照损坏；提示检查占用同一 AVD 的进程及 exFAT / 网络盘 / 同步盘等不支持锁的目录。
+- **ADB 离线诊断**：日志出现 `device offline`、adbd 拒绝连接或 `adb 连接异常` 时归类为 `ADB_OFFLINE`，给出退出其他模拟器、备份后重置安卓数据与导出报告的处理顺序。
+- **快速失败诊断**：模拟器以 `0xC0000409`（3221226505 / STATUS_STACK_BUFFER_OVERRUN）退出时归类为 `EMULATOR_FASTFAIL`，不武断归因显卡，也不落入未知。
+- **快照锁清理**：运行时清理清单加入模拟器实际使用的 `snapshot.lock.lock`；启动前的 `clearLocks` 会清理它及目录型锁，不删除快照数据。
+- **全量上游审计**：逐条复核上游 142 条开放 Issue（60 条已有代码/测试覆盖，37 条部分覆盖或待复验，35 条平台/功能边界，10 条信息不足或应用/硬件特异），详见 `docs/UPSTREAM-ISSUES-AUDIT.md`。
+
+### 验证边界
+
+- 本地完整 `npm test` 退出码 0；`node test/auto-test.js` 118 项通过、`node --test test/runtime-data-safety-test.js` 89 项通过；PowerShell 受本机执行策略限制的用例按原样跳过，未计为通过。
+- 新增诊断分类、错误文本互斥、`snapshot.lock.lock` 清理与快照保留的回归测试。
+- 未在报告者设备复验 #175（0xC0000409）、#196（dm-verity）、#212 / #213（ADB 离线/快照锁）、#219（退出残留）或本仓库 #46（TCG 访问冲突）。#204 粘贴与 #205 定位仍属 Android/模拟器能力边界，本轮未改。
+- 上游 #217 已在 0.12.5 部分覆盖，仍缺报告者环境复验。
+
 ## [0.12.5] — 2026-12-30
 
 > 修复 Android /data ext4 扩容前检查不完整、旧 qcow2 覆盖层风险与启动日志误诊；保留用户数据，只有可验证的安全路径才继续启动。

@@ -22,7 +22,7 @@
 </p>
 
 <!-- version:start -->
-> 当前版本：**0.12.5**（2026-12-30）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
+> 当前版本：**0.12.6**（2026-12-30）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
 <!-- version:end -->
 
 ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载和管理所需的 Android 运行时，
@@ -46,16 +46,16 @@ ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载
 [查看 GitHub 当前正式发行及分平台下载](https://github.com/yuchen0x1/apkstart/releases/latest)
 
 <!-- latest:start -->
-### v0.12.5
+### v0.12.6
 
-> 修复 Android /data ext4 扩容前检查不完整、旧 qcow2 覆盖层风险与启动日志误诊；保留用户数据，只有可验证的安全路径才继续启动。
+> 全量复核上游 142 条开放 Issue，并补充数据损坏、快照锁超时、ADB 离线与模拟器快速失败的启动诊断；快照锁清理覆盖 `snapshot.lock.lock`。
 
-- **扩容前先检查 ext4**：现有 userdata 和新建 seed 均先运行 `e2fsck -fy`，接受 exit 0（干净）、1（已修复）和 2（已修复且建议重启，对象为尚未启动的离线镜像），再执行 `resize2fs`；检查失败时停止启动。
-- **扩容失败恢复 FBE 标记**：已有 userdata 在 e2fsck 或 resize 失败时仍通过 `finally` 恢复 ENCRYPT 特性位；校验失败不会放行模拟器启动。
-- **保护 qcow2 覆盖层**：检测到 ext4 容量不足且存在 `userdata-qemu.img.qcow2` 时，不修改 backing image、不删除 overlay，并以明确错误停止启动，避免破坏已有数据或快照语义。
-- **快照诊断收紧**：只有明确的快照加载失败 / 损坏文本才归类为 SNAPSHOT；普通快照名称、加载提示与保存日志不再误报。
-- **/data 空间故障诊断**：`init_user0_failed` 与 `ENOSPC` 同时出现时优先提示 Android 用户数据分区问题；单独的 ENOSPC 仍按一般磁盘不足处理。
-- 增加分区扩容顺序、e2fsck 失败后数据与 FBE 保留、qcow2 overlay 双层不变，以及快照 / ENOSPC 诊断回归测试。
+- **数据分区损坏诊断**：内核日志出现 `dm-verity ... corrupted` 或 `device-mapper: verity ... corrupted` 时归类为 `DATA_CORRUPT`，提示先备份、再在「运行时」页重置安卓数据；正常的 `androidboot.veritymode=enforcing` 不会误报。
+- **快照操作锁超时诊断**：模拟器报 `A snapshot operation for ... is pending and timeout has expired` 时归类为 `SNAPSHOT_PENDING`，不再落入 `UNKNOWN` 或误报成快照损坏；提示检查占用同一 AVD 的进程及 exFAT / 网络盘 / 同步盘等不支持锁的目录。
+- **ADB 离线诊断**：日志出现 `device offline`、adbd 拒绝连接或 `adb 连接异常` 时归类为 `ADB_OFFLINE`，给出退出其他模拟器、备份后重置安卓数据与导出报告的处理顺序。
+- **快速失败诊断**：模拟器以 `0xC0000409`（3221226505 / STATUS_STACK_BUFFER_OVERRUN）退出时归类为 `EMULATOR_FASTFAIL`，不武断归因显卡，也不落入未知。
+- **快照锁清理**：运行时清理清单加入模拟器实际使用的 `snapshot.lock.lock`；启动前的 `clearLocks` 会清理它及目录型锁，不删除快照数据。
+- **全量上游审计**：逐条复核上游 142 条开放 Issue（60 条已有代码/测试覆盖，37 条部分覆盖或待复验，35 条平台/功能边界，10 条信息不足或应用/硬件特异），详见 `docs/UPSTREAM-ISSUES-AUDIT.md`。
 <!-- latest:end -->
 
 完整发行历史见 [发行说明](docs/releases/release-notes.md)；开发变更记录见 [CHANGELOG.md](CHANGELOG.md)。

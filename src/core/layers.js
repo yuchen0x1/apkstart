@@ -66,7 +66,7 @@ const MANAGED_AVDS = [
 ];
 
 // Only names emitted by the Android Emulator in its own AVD; a suffix alone is not ownership.
-const AVD_LOCKS = new Set(['multiinstance.lock', 'hardware-qemu.ini.lock', 'snapshot.lock', 'userdata-qemu.img.lock']);
+const AVD_LOCKS = new Set(['multiinstance.lock', 'hardware-qemu.ini.lock', 'snapshot.lock', 'snapshot.lock.lock', 'userdata-qemu.img.lock']);
 
 /** 盘点运行时占用，并列出有明确归属且可再生的候选。 */
 function analyze(root, {
