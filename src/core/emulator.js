@@ -714,20 +714,27 @@ class EmulatorEngine {
       if (size >= wantBytes && fsBytes >= wantBytes * 0.95 && fsBytes <= size) {
         return { ok: true, usable: true, created: false, size, fsBytes, requestedBytes: wantBytes };
       }
+      // qcow2 是 emulator 正在使用的写时覆盖层。扩基础 raw 镜像不会同步修复
+      // 覆盖层中已保存的旧 ext4 元数据；更危险的是直接改 backing 会破坏快照语义。
+      // 不删 overlay、不碰基础镜像，留给显式备份/修复流程处理。
+      const overlay = `${img}.qcow2`;
+      if (fs.existsSync(overlay)) {
+        return fail('grow', 'qcow2-overlay',
+          'userdata 存在 qcow2 覆盖层且 ext4 容量不足；为保护用户数据，已停止修改基础镜像和覆盖层。请先备份并通过修复流程重建覆盖层',
+          { created: false, size, fsBytes, overlay });
+      }
       // 就地扩容只操作已有 ext4；无论工具在哪一步失败，都把 FBE 特性位补回去。
       // 失败后的文件系统未必仍一致，因此不再把「可能可用的旧容量」冒充成功继续启动。
       let failure = null;
       let repaired = false;
       try {
         userdata.clearEncryptFlag(img);
+        // e2fsck 的 exit 1 表示已修复，已经由 _e2fsck 作为成功处理。
+        // 对每次扩容先检查，避免脏文件系统让 resize2fs 直接拒绝并留下
+        // 「镜像文件变大、ext4 仍停在旧容量」的半成品。
+        repaired = this._e2fsck(img);
         if (size < wantBytes) this._qemuImg('resize', img, wantBytes);
-        try { this._resize2fs(img); }
-        catch (e) {
-          if (!/e2fsck|run .*e2fsck|exit 8/i.test(String(e.message || e))) throw e;
-          this._e2fsck(img);
-          this._resize2fs(img);
-          repaired = true;
-        }
+        this._resize2fs(img);
       } catch (e) { failure = e; }
       finally {
         try { userdata.setEncryptFlag(img); }
@@ -761,6 +768,10 @@ class EmulatorEngine {
       const seed = path.join(staging, 'userdata-qemu.img');
       fs.writeFileSync(seed, userdata.buildEmptyExt4({ sizeMB: 64, encrypt: false }));
       this._qemuImg('resize', seed, wantBytes);
+      // 新建 seed 与就地扩容走同一套流程：resize2fs 前先校验/修复 ext4。
+      // e2fsck 仅接受 0（干净）或 1（已修复）；失败则丢弃 staging 种子，
+      // 不会触碰尚未替换的用户镜像。
+      this._e2fsck(seed);
       this._resize2fs(seed);
       userdata.setEncryptFlag(seed);
       const actual = verified(seed);
@@ -797,10 +808,13 @@ class EmulatorEngine {
     const r = spawnSync(exe, ['-fy', img], {
       cwd: IS_WIN ? bin : undefined, windowsHide: true, encoding: 'utf8', timeout: 180000,
     });
-    // e2fsck: 0=clean, 1=修复完成；2/4/8 都表示不能安全继续。
-    if (r.status !== 0 && r.status !== 1) {
+    // e2fsck 状态码是位标志：0=干净、1=已修复、2=已修复且建议重启。
+    // 这里检查的是离线 userdata 镜像（客机尚未启动），状态 2 也可安全继续；
+    // 4 及以上表示仍有未修复错误、运行失败或中止，必须停止启动。
+    if (r.status !== 0 && r.status !== 1 && r.status !== 2) {
       throw new Error(`e2fsck 失败: ${(r.stderr || r.stdout || '').trim() || r.status}`);
     }
+    return r.status !== 0;
   }
 
   /**
