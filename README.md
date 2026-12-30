@@ -22,7 +22,7 @@
 </p>
 
 <!-- version:start -->
-> 当前版本：**0.12.3**（2026-12-19）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
+> 当前版本：**0.12.4**（2026-12-30）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
 <!-- version:end -->
 
 ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载和管理所需的 Android 运行时，
@@ -46,16 +46,16 @@ ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载
 [查看 GitHub 当前正式发行及分平台下载](https://github.com/yuchen0x1/apkstart/releases/latest)
 
 <!-- latest:start -->
-### v0.12.3
+### v0.12.4
 
-> 修复本仓库 issue #44「开机失败 · ADB 服务恢复失败」；同步上游 0.6.7 的安装降级、窗口代理鉴权、开机隐藏窗与 ZIP 解压上限修复，并修复 0.12.2 提交后主分支单测夹具回归。
+> 修复构建依赖中 GitHub 已报告的高危 tar 解包漏洞与 semver 正则拒绝服务漏洞，并吸收 Electron 45.8.2 维护更新；现有 Windows / Linux 用户可通过应用内更新提示升级。
 
-- **私有 ADB 就绪必须可连接**：`Event loop starting` 只说明 adb 打印了日志，不再直接当就绪；启动后对 `127.0.0.1:<port>` 做一次 TCP 握手，拒绝连接时终止进程并尝试 `tcp:<port>` 回退写法，最终失败报 `INSTANCE_ADB_NOT_LISTENING`（issue #44）。
-- **父进程 5044 被占用时不再误用未知监听者**：`ensureServer` 在 `EADDRINUSE` 时先探测回环端口；连不上说明旧监听者正在退出或未监听，按 80ms 递增退避重试抢占最多 6 次，仍被占用但无可用服务时如实报 `INSTANCE_ADB_PORT_BUSY`，而不是继续走到 `ECONNREFUSED`。
-- **客机注册失败可恢复**：`registerEmulator` 的连接错误统一包装为带地址端口的 `INSTANCE_ADB_REGISTER_FAILED`；`resetAdbServer` 在注册失败时重启自有 ADB 服务并再注册一次。
-- **开机早期离线不误触发 ADB 重置**：`device offline` / `device not found` / `no devices/emulators found` 属于正常启动阶段，不再累计 `errStreak` 在约 25 秒时重启 ADB 服务、打断 ARM 转译镜像首次开机；仍先检查 `unauthorized` 授权卡住并保留冷启动自愈。
-- **安装降级（上游 #166）**：`install()` 与 `installMultiple()` 的安装替代参数全部带 `-d`，旧 AVD 残留更高 versionCode 时允许降级覆盖，不再报 `INSTALL_FAILED_VERSION_DOWNGRADE` 且找不到卸载入口。
-- **JNI 缺实现不再误报（上游 #202）**：`No implementation found for` 归因于应用自身原生方法 / 加固壳 / ABI 不兼容，不再套用「缺少设备原生库」与「自动切换镜像」文案，也不再清缓存重试。
+- **tar 解包器**：将构建工具链传递依赖从 `7.5.23` 固定到 `8.2.3`，修复符号链接目录逃逸、PAX 解析差异、解压资源耗尽等 GitHub Dependabot 已报告问题。ApkStart 本身使用自有 ZIP 校验与解压逻辑，不直接调用该 tar 包。
+- **semver**：将构建工具链使用的 semver 7 升到 `7.8.6`，修复范围解析中的正则拒绝服务问题；保留未受此告警影响的 semver 5 / 6 消费者各自依赖。
+- **Electron**：升级至 `45.8.2`，合并 Dependabot PR #43；该更新通过 Windows Node 22 / 24、Linux Node 22、Electron UI fixture 与 CodeQL 检查。
+- 保持现有 Ed25519 签名更新清单与跨平台安装资产发布链路；发布工作流生成面向旧客户端的更新元数据。
+- **清理无用工作流**：删除 `.github/workflows/branch-governance.yml`（每周一仅把只读审计表写进 Actions 运行摘要，无任何文档或流程依赖）；`ci.yml`、`ui.yml`、`release.yml`、`codeql.yml`、`dependency-review.yml` 保持不变。
+- `npm audit` 的本地完整依赖树报告 0 个漏洞；完整 Windows / Linux 测试、UI fixture 与 CodeQL 需以本版本的 GitHub Actions 运行记录为准。
 <!-- latest:end -->
 
 完整发行历史见 [发行说明](docs/releases/release-notes.md)；开发变更记录见 [CHANGELOG.md](CHANGELOG.md)。

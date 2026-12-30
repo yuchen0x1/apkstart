@@ -9,6 +9,27 @@ ApkStart 的版本变更记录。每个版本的完整发行说明见 GitHub Rel
 
 ### 变更
 
+## [0.12.4] — 2026-12-30
+
+> 修复构建依赖中 GitHub 已报告的高危 tar 解包漏洞与 semver 正则拒绝服务漏洞，并吸收 Electron 45.8.2 维护更新；现有 Windows / Linux 用户可通过应用内更新提示升级。
+
+### 安全
+
+- **tar 解包器**：将构建工具链传递依赖从 `7.5.23` 固定到 `8.2.3`，修复符号链接目录逃逸、PAX 解析差异、解压资源耗尽等 GitHub Dependabot 已报告问题。ApkStart 本身使用自有 ZIP 校验与解压逻辑，不直接调用该 tar 包。
+- **semver**：将构建工具链使用的 semver 7 升到 `7.8.6`，修复范围解析中的正则拒绝服务问题；保留未受此告警影响的 semver 5 / 6 消费者各自依赖。
+
+### 改进
+
+- **Electron**：升级至 `45.8.2`，合并 Dependabot PR #43；该更新通过 Windows Node 22 / 24、Linux Node 22、Electron UI fixture 与 CodeQL 检查。
+- 保持现有 Ed25519 签名更新清单与跨平台安装资产发布链路；发布工作流生成面向旧客户端的更新元数据。
+- **清理无用工作流**：删除 `.github/workflows/branch-governance.yml`（每周一仅把只读审计表写进 Actions 运行摘要，无任何文档或流程依赖）；`ci.yml`、`ui.yml`、`release.yml`、`codeql.yml`、`dependency-review.yml` 保持不变。
+
+### 验证边界
+
+- `npm audit` 的本地完整依赖树报告 0 个漏洞；完整 Windows / Linux 测试、UI fixture 与 CodeQL 需以本版本的 GitHub Actions 运行记录为准。
+- `tar` 和 `semver` 属于开发 / 打包依赖，不作为 ApkStart 的应用运行时功能；本次未改变用户数据格式或 Android 运行时。
+- Issue #46 的 Windows TCG 访问冲突报告仅提供一份环境摘要，尚未复现；未把它宣称为已修复。报告者机器、GPU / 驱动和真实 Android 34 ARM 转译环境未在此环境验证。
+
 ## [0.12.3] — 2026-12-19
 
 > 修复本仓库 issue #44「开机失败 · ADB 服务恢复失败」；同步上游 0.6.7 的安装降级、窗口代理鉴权、开机隐藏窗与 ZIP 解压上限修复，并修复 0.12.2 提交后主分支单测夹具回归。
