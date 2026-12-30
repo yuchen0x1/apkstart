@@ -1,6 +1,34 @@
 # 正式发布历史与交付记录
 
-更新：2026-12-19。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+更新：2026-12-30。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+
+## v0.12.4 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.4)：GitHub API 显示 `published_at = 2026-12-30T13:30:26Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `7a1bc953f7c39139e4f857f0081273185c0bb08d`，目标提交 `b898d674f60d11b73b1064d2e626544123f5d620`，发布时与远程 `main` 一致。
+- [Release 流水线 52759039643](https://github.com/yuchen0x1/apkstart/actions/runs/52759039643)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功。
+- 内容：修复 Dependabot 告警中的 `tar` 高危解包与 `semver` 7 ReDoS（`tar` 固定 `8.2.3`、`semver` 7 → `7.8.6`、Electron 45.8.2 合并 PR #43）；删除无引用的只读每周分支审计工作流 `.github/workflows/branch-governance.yml`，其余 CI/UI/Release/CodeQL/Dependency review 保持不变。实现边界见 [CHANGELOG](CHANGELOG.md) 与 [发行说明](.github/release-notes-v0.12.4.md)。
+- 分支清理：远程仅保留 `main`；本地临时分支 `fix/security-dependencies-0.12.4` 与已合并的 Dependabot 远程跟踪分支已删除。
+- Issue 处理：[#44](https://github.com/yuchen0x1/apkstart/issues/44)（ADB 恢复失败，v0.12.3 修复）与 [#38](https://github.com/yuchen0x1/apkstart/issues/38)（第二次打开卡死，v0.12.2/0.12.3 修复）已附修复说明并关闭；[#46](https://github.com/yuchen0x1/apkstart/issues/46)（TCG 访问冲突）未能复现，已给出开启硬件加速的排查步骤并保留开启。
+- Tag 推送后的 CI 失败仅来自 `test/system-install-safety-test.js` 首例 100ms 等待窗口过短（Windows Node 24 上先触发超时返回），随后的 `d61b878` 将窗口放宽到 10s，[CI 52760507356](https://github.com/yuchen0x1/apkstart/actions/runs/52760507356) 全绿、CodeQL 成功；Tag 与 Release 未移动。
+
+### 正式资产逐项核对
+
+`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过，`latest.json` 经 `verifyLatestManifest` 校验通过（version `0.12.4`，4 个资产），说明旧版本客户端可获取到 v0.12.4 更新提示。四项程序资产 digest、`SHA256SUMS` 与 GitHub API 元数据逐项一致；便携 zip 150377648 字节（约 143.41 MiB），低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.4-win64-portable.zip` | 150377648 | `caccd2aa4163c30ecbf1cb7161787def595c2a19e35424aae4640515bace4a83` |
+| `ApkStart-0.12.4-Setup.exe` | 121695853 | `0843f05a5e320dfe007df282e3970b644dfe9bbd18f5281ce4cb08d43e8273af` |
+| `ApkStart-0.12.4-x86_64.AppImage` | 135572756 | `55848c8ff7a10ddb9b60cb4e68d09ec9a8fd37e4460ad40b877acba7e0e78025` |
+| `ApkStart-0.12.4-amd64.deb` | 109253056 | `789904582ff7721ce30b93db595c4c2dd61b288f86eecc10466604184e7828cd` |
+| `ApkStart-update.json` | 628 | `e913be0bde4f2f9c3806f826d3046d4463145fc4e5e93b58b1e52ba45fb878e3` |
+| `ApkStart-update.json.sig` | 64 | `96890667fc304737b3e0efc4a15fefe86ae73f475cda63eba8eb2be279b2d5c9` |
+| `SHA256SUMS` | 384 | `ffd10677a8ecca0d1771b036ec0bd9ea25e470fe987683a6e16c2890adffcc10` |
+| `latest.json` | 4774 | `1f35cfbee4ba5aefd7b157a7398c75ad558993faa1d44c26f55c3e43f2fc7cd2` |
+
+- 本地验证：`npm test` 首轮 116/117（`test/auto-test.js` 一项因本机缺少 Electron 二进制失败，属环境问题），补装后 `auto-test` 117/117 通过；`node build/check-no-images.js --git`、`npm run readme:check` 通过；修改后 `system-install-safety-test.js` 连跑 3 次通过。
+- 未下载运行安装程序，也未执行真实升级或在本机复验 #46 的 TCG 环境；上述结果证明构建、签名与发布资产完整性，不证明安装、升级或设备运行成功。
 
 ## v0.12.3 · 已正式发布并核验
 
