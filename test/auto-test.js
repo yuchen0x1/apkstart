@@ -228,6 +228,37 @@ async function withStartFixture(run) {
       '正常保存快照不能误报损坏');
     assert(doctor.diagnose(['ERROR | Failed to load snapshot apkstart']).code === 'SNAPSHOT',
       '明确的快照加载失败仍应识别');
+    assert(doctor.diagnose(["FATAL | A snapshot operation for 'apkstart' is pending and timeout has expired. Exiting..."])
+      .code === 'SNAPSHOT_PENDING', '快照操作锁超时应单独归类，不能误报为快照损坏或未知');
+    assert(doctor.diagnose(['device-mapper: verity: 7:120: data block 1580 is corrupted',
+      "reboot: Restarting system with command 'dm-verity device corrupted'"]).code === 'DATA_CORRUPT',
+    'dm-verity 数据损坏应提示重置安卓数据');
+    assert(doctor.diagnose(['androidboot.veritymode=enforcing']).code === 'UNKNOWN',
+      '正常的 veritymode 启动参数不能误报为数据损坏');
+    assert(doctor.diagnose(['adb: device offline', 'adb 连接异常，重启 adb server 后继续等待…']).code === 'ADB_OFFLINE',
+      'adb 持续离线应给出针对性提示');
+    assert(doctor.diagnose(['emulator exit 3221226505', '0xC0000409 in ucrtbase.dll']).code === 'EMULATOR_FASTFAIL',
+      '0xC0000409 fast-fail 不能落入未知');
+  });
+
+  await test('clearLocks removes snapshot.lock.lock and directory locks without deleting snapshots', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apkstart-locks-'));
+    try {
+      const { EmulatorEngine } = require('../src/core/emulator');
+      fs.writeFileSync(path.join(dir, 'snapshot.lock.lock'), '');
+      fs.writeFileSync(path.join(dir, 'userdata-qemu.img.lock'), '');
+      fs.mkdirSync(path.join(dir, 'hardware-qemu.ini.lock'));
+      fs.writeFileSync(path.join(dir, 'hardware-qemu.ini.lock', 'pid'), '5150\n');
+      fs.mkdirSync(path.join(dir, 'snapshots'));
+      fs.writeFileSync(path.join(dir, 'snapshots', 'ram.bin'), 'keep');
+      EmulatorEngine.prototype.clearLocks.call({}, dir);
+      assert(!fs.existsSync(path.join(dir, 'snapshot.lock.lock')), '应清理 snapshot.lock.lock');
+      assert(!fs.existsSync(path.join(dir, 'userdata-qemu.img.lock')), '应清理 userdata 锁');
+      assert(!fs.existsSync(path.join(dir, 'hardware-qemu.ini.lock')), '应递归清理目录锁');
+      assert(fs.existsSync(path.join(dir, 'snapshots', 'ram.bin')), '不得删除快照数据');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   await test('日志诊断：emulator 以 0xC0000005 退出判为进程访问冲突，不武断归咎显卡', () => {

@@ -659,6 +659,15 @@ const RULES = [
       + '可启用 WHPX/AEHD 硬件加速或更新运行时，并排查驱动与系统组件。',
   },
   {
+    code: 'EMULATOR_FASTFAIL',
+    // 0xC0000409 是 STATUS_STACK_BUFFER_OVERRUN / fast-fail，不是访问冲突；
+    // 仅凭退出码不能断言是运行时、驱动还是系统组件引起，但可避免落入 UNKNOWN。
+    re: /emulator exit 3221226505\b|0xC0000409\b|STATUS_STACK_BUFFER_OVERRUN/i,
+    title: '模拟器进程快速失败（0xC0000409）',
+    hint: '模拟器在启动早期以 fast-fail 退出，常与运行时、显卡驱动或系统安全组件不兼容有关，'
+      + '仅凭退出码无法确定根因。请先更新运行时并导出诊断报告；若多种加速/渲染组合都以同一退出码失败，不要反复重试。',
+  },
+  {
     code: 'GPU_INIT',
     // 只匹配「失败」语境：正常日志里也会出现 Vulkan/EGL/ANGLE 字样，不能误判为致命错误。
     // 特别注意：`Platform does not support Guest Angle` 是一条 INFO（换宿主 ANGLE 渲染而已），
@@ -703,6 +712,26 @@ const RULES = [
     re: /already running|lock file|\.lock|AVD is in use|emulator is running/i,
     title: '上次运行残留了锁文件',
     hint: '已自动清理 AVD 锁文件并重新拉起。',
+  },
+  {
+    code: 'SNAPSHOT_PENDING',
+    // Android Emulator 的 snapshot 操作锁超时。ApkStart 启动前会清理顶层 *.lock
+    // （含 snapshot.lock.lock），但 exFAT/网络盘、只读目录或另一个占用同一 AVD 的
+    // 进程仍会触发，必须与「快照加载失败」区分，不能误报成快照损坏。
+    re: /snapshot operation for .{1,80} is pending and timeout has expired/i,
+    title: '模拟器快照操作锁等待超时',
+    hint: '模拟器没有等到快照锁释放。ApkStart 会在启动前清理 AVD 顶层的 *.lock（含 snapshot.lock.lock）；'
+      + '若仍反复出现，请确认没有其他模拟器占用同一 AVD，并检查数据目录是否位于可写的本地磁盘（exFAT、网络盘或同步盘可能不支持锁）。'
+      + '处理前请先备份；必要时可在「运行时」页重置安卓数据。',
+  },
+  {
+    code: 'DATA_CORRUPT',
+    // dm-verity 校验失败是数据分区损坏（常见于 userdata 异常），与系统镜像缺失不同。
+    // 仅匹配内核明确报告损坏或 dm-verity 重启命令，不误伤正常的 androidboot.veritymode。
+    re: /dm-verity[^\n]{0,80}corrupt(?:ed|ion)?|device-mapper: verity[^\n]{0,80}corrupt(?:ed|ion)?|verity[^\n]{0,80}data block[^\n]{0,80}corrupt(?:ed|ion)?/i,
+    title: '安卓数据分区校验失败（dm-verity）',
+    hint: '内核日志显示数据分区内容损坏，系统可能反复重启。请先备份可导出的数据，'
+      + '再在「运行时」页点「重置安卓数据」清除 /data 与旧快照；本操作会删除已安装应用及其数据，不会删除系统镜像。',
   },
   {
     code: 'IMAGE',
@@ -762,6 +791,14 @@ const RULES = [
       + '只能换一台 CPU 较新的电脑，或用带嵌套虚拟化的云主机。',
   },
 
+  {
+    code: 'ADB_OFFLINE',
+    // 安卓已启动但 adb 持续 offline / adbd 拒绝连接；可能由 /data 损坏、旧快照或端口占用引起。
+    re: /device offline|adb[^\n]{0,80}offline|adbd[^\n]{0,80}(?:refused|not running|failed)|device still (?:connecting|authorizing)|adb 连接异常/i,
+    title: 'ADB 未能连接安卓设备',
+    hint: '模拟器可能已开机但 adb 一直离线。请先完全退出其他模拟器与 adb 进程后重试；'
+      + '若仍离线，或刚出现开机失败/异常退出，请先备份可导出的数据，再在「运行时」页点「重置安卓数据」，并导出诊断报告。',
+  },
   {
     code: 'SNAPSHOT',
     // 只匹配模拟器明确报告的加载失败，不把正常快照名、保存或目录信息当故障。

@@ -999,13 +999,16 @@ async function main() {
     const activeAvd = path.join(avdHome, 'apkstart.avd');
     rt.provisioner.paths = () => ({ root, avdHome });
     const lock = put(path.join(activeAvd, 'hardware-qemu.ini.lock', 'pid'));
+    const snapshotLock = put(path.join(activeAvd, 'snapshot.lock.lock'));
     const other = put(path.join(activeAvd, 'other.lock'));
     const snapshot = put(path.join(activeAvd, 'snapshots', 'keep', 'ram.bin'));
     const otherProfile = put(path.join(avdHome, 'apkstart-aosp.avd', 'multiInstance.lock'));
     const result = await rt.clearStaleLocks();
     assert(result.ok);
-    assert.deepEqual(result.removed.map(({ path: candidate }) => candidate), [path.dirname(lock)]);
+    assert.deepEqual(result.removed.map(({ path: candidate }) => candidate).sort(),
+      [path.dirname(lock), snapshotLock].sort());
     assert(!fs.existsSync(lock));
+    assert(!fs.existsSync(snapshotLock));
     for (const p of [other, snapshot, otherProfile]) assert(fs.existsSync(p));
   });
   await test('cleanup never follows an aliased AVD home outside the runtime', async (dir) => {
