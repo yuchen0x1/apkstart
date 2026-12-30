@@ -376,6 +376,7 @@ function preload(role) {
   const invocations = [], subscriptions = [];
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8'), {
     process: { argv: role ? [`--apkstart-role=${role}`] : [] },
+    setTimeout, clearTimeout,
     require: name => {
       assert.equal(name, 'electron');
       return { contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, 'apkstart'); api = value; } },

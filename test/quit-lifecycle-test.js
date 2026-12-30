@@ -47,7 +47,7 @@ function setup({ withMain = true, isChild = false } = {}) {
   }
   const app = new EventEmitter();
   app.requestSingleInstanceLock = () => true;
-  app.whenReady = () => ({ then() { /* Do not initialize Electron or runtime. */ } });
+  app.whenReady = () => ({ then() { /* Do not initialize Electron or runtime. */ return this; }, catch() { return this; } });
   app.quit = () => {
     const event = stopEvent();
     log.push('quit');

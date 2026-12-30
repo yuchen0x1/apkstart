@@ -1114,9 +1114,18 @@ class EmulatorEngine {
     await this._requireAdbTarget(target, port);
     // Child scanners are disabled: explicitly re-register only this birth-pinned
     // guest, retaining emulator-N rather than adding a generic TCP serial.
-    await instanceAdb.registerEmulator(port + 1, {
+    const register = () => instanceAdb.registerEmulator(port + 1, {
       shouldConnect: async () => !!(await this._ownedAdbTarget(target, port)),
     });
+    try {
+      await register();
+    } catch (error) {
+      if (String(error?.code || '') !== 'INSTANCE_ADB_REGISTER_FAILED') throw error;
+      // 「确认可连」与注册之间 ADB 监听消失（进程刚退出 / 监听未真正就绪）时，
+      // 重启本进程自有的 ADB 服务后再注册一次（issue #44）。
+      await instanceAdb.restartServer({ adbPath });
+      await register();
+    }
     await this._requireAdbTarget(target, port);
     return true;
   }

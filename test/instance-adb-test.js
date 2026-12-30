@@ -37,11 +37,11 @@ function clock() {
     },
   };
 }
-function fixture(t, { isChild = true, id = 'child-a', allocator = { next: 49163 }, env = {}, behavior = 'ready' } = {}) {
+function fixture(t, { isChild = true, id = 'child-a', allocator = { next: 49163 }, env = {}, behavior = 'ready', connectError = '' } = {}) {
   const time = clock();
   const calls = { spawn: [], exec: [], kill: [], listen: [], close: [], connect: [], registrations: [], writes: [], fs: [] };
   const owner = { pid: 9001, started: 'owned-birth', owned: true };
-  const state = { behavior, owner, adbPid: owner.pid, killMode: 'exit', reserveError: '', execHook: null };
+  const state = { behavior, owner, adbPid: owner.pid, killMode: 'exit', reserveError: '', connectError, connectHook: null, execHook: null };
   const processStub = { platform: 'win32', arch: 'x64', env: { ...env } };
   const forbidden = (name) => () => assert.fail(`unmocked I/O: ${String(name)}`);
   const fakeFs = new Proxy({
@@ -166,7 +166,12 @@ function fixture(t, { isChild = true, id = 'child-a', allocator = { next: 49163 
       socket.destroy = () => { socket.destroyed = true; };
       socket.setTimeout = () => socket;
       socket.end = (request, callback) => { calls.registrations.push({ options, request }); queueMicrotask(callback); };
-      queueMicrotask(() => socket.emit('connect'));
+      const errorCode = state.connectError || (state.connectHook ? state.connectHook(options) : '');
+      if (errorCode) {
+        queueMicrotask(() => socket.emit('error', Object.assign(new Error(`fixture connect ${errorCode}`), { code: errorCode })));
+      } else {
+        queueMicrotask(() => socket.emit('connect'));
+      }
       return socket;
     },
   };
@@ -371,7 +376,8 @@ test('listener spec refusal falls back to the bare loopback port on the same por
   assert.deepEqual(calls.map((c) => c.args[1]), ['tcp:localhost:' + route.port, 'tcp:' + route.port]);
   assert.equal(f.calls.listen.length, 1, 'the fallback must reuse the same reserved port');
   assert.equal(f.helper.route(), route);
-  assert.equal(f.calls.connect.length, 0);
+  assert.equal(f.calls.registrations.length, 0, 'startup must not register an emulator');
+  assert.equal(f.calls.connect.length, 1, 'only the readiness loopback handshake connects');
 });
 test('unsupported listener spec on every candidate fails closed with the real adb output', async (t) => {
   const f = fixture(t, { behavior: 'reject-all-specs' });
@@ -421,13 +427,15 @@ test('startup ensure is idempotent; explicit repair kills only its own handle on
 });
 test('repair port theft cannot attach to or kill the new listener', async (t) => {
   const f = fixture(t); const route = await f.init(); f.state.behavior = 'bind-race';
+  const connects = f.calls.connect.length;
   await assert.rejects(f.helper.restartServer(), { code: 'INSTANCE_ADB_EXITED' });
   assert.throws(() => f.helper.route(), { code: 'INSTANCE_ADB_NOT_READY' });
   assert.equal(f.calls.kill.length, 1);
   assert.equal(f.calls.kill[0].proc, daemonCalls(f)[0].proc);
   assert.equal(f.calls.listen.length, 1);
   assert.equal(f.env.ANDROID_ADB_SERVER_PORT, String(route.port));
-  assert.equal(f.calls.exec.length + f.calls.connect.length, 0);
+  assert.equal(f.calls.exec.length + f.calls.registrations.length, 0);
+  assert.equal(f.calls.connect.length, connects, 'failed repair must not probe or attach to the stolen port');
 });
 test('unconfirmed owned-process termination prevents a replacement daemon', async (t) => {
   const f = fixture(t); await f.init(); f.state.killMode = 'hang';
@@ -499,12 +507,14 @@ test('parent repair cannot replace an owned daemon until its termination is conf
 test('parent repair bind race reports failure without touching the new listener', async (t) => {
   const f = fixture(t, { isChild: false });
   await f.helper.ensureServer({ adbPath: binary });
+  const connects = f.calls.connect.length;
   f.state.behavior = 'bind-race';
   await assert.rejects(f.helper.restartServer(), { code: 'INSTANCE_ADB_EXITED' });
   assert.equal(daemonCalls(f).length, 2);
   assert.equal(f.calls.kill.length, 1);
   assert.equal(f.calls.kill[0].proc, daemonCalls(f)[0].proc);
-  assert.equal(f.calls.exec.length + f.calls.connect.length, 0);
+  assert.equal(f.calls.exec.length + f.calls.registrations.length, 0);
+  assert.equal(f.calls.connect.length, connects, 'failed repair must not probe or attach to the stolen port');
 });
 test('online checks require an exact authorized serial and never match a prefix', async (t) => {
   const f = fixture(t); await f.init();
@@ -546,7 +556,11 @@ test('child clients cannot override route or issue server-control commands', asy
 test('targeted registration preserves emulator serial and never needs a reply or scan', async (t) => {
   const f = fixture(t); const route = await f.init(); f.env.ANDROID_ADB_SERVER_PORT = '5044';
   assert.equal(await f.helper.registerEmulator(5555), true);
-  assert.deepEqual(f.calls.connect, [{ host: '127.0.0.1', port: route.port }]);
+  assert.deepEqual(f.calls.connect, [
+    { host: '127.0.0.1', port: route.port }, // startup readiness handshake
+    { host: '127.0.0.1', port: route.port }, // targeted registration
+  ]);
+  assert.equal(f.calls.registrations.length, 1);
   const request = f.calls.registrations[0].request;
   assert.equal(parseInt(request.slice(0, 4), 16), Buffer.byteLength(request.slice(4)));
   assert.equal(request.slice(4), 'host:emulator:5555');
@@ -668,4 +682,61 @@ test('probe completion and spawn-error summaries use the same monotonic log boun
   const attempt = emu.attempts.at(-1);
   assert.equal(attempt.acceleration.confirmed, true);
   assert.equal(attempt.acceleration.evidence, 'AEHD is operational');
+});
+test('readiness requires a live loopback handshake and fails closed when it is refused', async (t) => {
+  const f = fixture(t, { connectError: 'ECONNREFUSED' });
+  const error = await f.init().then(() => null, (e) => e);
+  assert.equal(error && error.code, 'INSTANCE_ADB_NOT_LISTENING');
+  assert.match(error.message, /127\.0\.0\.1:\d+/);
+  assert.throws(() => f.helper.route(), { code: 'INSTANCE_ADB_NOT_READY' });
+  assert.equal(daemonCalls(f).length, 2, 'both loopback specs are tried once and fail the handshake');
+  assert.equal(f.calls.kill.length, 2);
+  assert.equal(f.calls.registrations.length, 0);
+});
+test('registration reports a route-specific failure when the daemon is not accepting', async (t) => {
+  const f = fixture(t); const route = await f.init();
+  f.state.connectError = 'ECONNREFUSED';
+  const error = await f.helper.registerEmulator(5555).then(() => null, (e) => e);
+  assert.equal(error && error.code, 'INSTANCE_ADB_REGISTER_FAILED');
+  assert.match(error.message, new RegExp(`127\\.0\\.0\\.1:${route.port}`));
+  assert.equal(f.calls.registrations.length, 0);
+});
+test('parent ensureServer replaces a dead listener on the legacy port after it releases', async (t) => {
+  const f = fixture(t, { isChild: false });
+  f.state.reserveError = 'EADDRINUSE';
+  f.state.connectError = 'ECONNREFUSED';
+  const pending = f.helper.ensureServer({ adbPath: binary });
+  await flush();
+  assert.equal(f.calls.listen.length, 1);
+  assert.equal(f.calls.connect.length, 1);
+  f.state.reserveError = '';
+  f.state.connectError = '';
+  await f.time.tick(200);
+  const result = await pending;
+  assert.equal(result.port, 5044);
+  assert.equal(daemonCalls(f).length, 1);
+  assert.equal(f.calls.listen.length, 2, 'retried reservation on the same legacy port');
+  assert.equal(f.helper.route().port, 5044);
+});
+test('parent ensureServer fails closed when the legacy port stays occupied by a dead listener', async (t) => {
+  const f = fixture(t, { isChild: false });
+  f.state.reserveError = 'EADDRINUSE';
+  f.state.connectError = 'ECONNREFUSED';
+  const pending = f.helper.ensureServer({ adbPath: binary });
+  const rejected = assert.rejects(pending, { code: 'INSTANCE_ADB_PORT_BUSY' });
+  for (let i = 0; i < 8; i += 1) await f.time.tick(300);
+  await rejected;
+  assert.equal(f.calls.spawn.length, 0);
+  assert.equal(f.calls.listen.length, 7, 'initial reservation plus six bounded retries');
+  assert.equal(f.calls.exec.length + f.calls.kill.length + f.calls.registrations.length, 0);
+});
+test('emulator reset retries registration once after restarting its owned daemon', async (t) => {
+  const f = fixture(t); await f.init(); const emu = f.makeEmulator();
+  let connects = 0;
+  f.state.connectHook = () => (++connects === 2 ? 'ECONNREFUSED' : '');
+  assert.equal(await emu.resetAdbServer(), true);
+  assert.equal(daemonCalls(f).length, 3, 'initial daemon plus two resets');
+  assert.equal(f.calls.kill.length, 2);
+  assert.equal(f.calls.registrations.length, 1);
+  assert.equal(f.calls.registrations[0].request.slice(4), 'host:emulator:5555');
 });

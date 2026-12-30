@@ -18,6 +18,9 @@ const ARM_ABIS = new Set(['armeabi', 'armeabi-v7a', 'arm64-v8a']);
 const ANDROID_ABIS = new Set([...ARM_ABIS, 'x86', 'x86_64', 'mips', 'mips64', 'riscv64']);
 const TRANSLATION_CRASH = /DoBadTrampoline|libndk_translation|libhoudini|\bhoudini\b/i;
 const NATIVE_LOAD_FAILURE = /UnsatisfiedLinkError|dlopen failed|couldn't find "lib|\.so.*not found/i;
+// JNI 找不到同名原生实现（加固壳 MyJni / JNI_OnLoad 未加载等）：不是缺少原生库文件，
+// 也不代表缺少 ARM 翻译层，不能套用「缺少设备原生库」或镜像切换的提示（上游 #202）。
+const JNI_NO_IMPLEMENTATION = /No implementation found for/i;
 
 /** 只有明确的 ARM ABI 才算 ARM-only；MIPS 等未知架构不能误诊为缺少转译层。 */
 function isArmOnly(meta) {
@@ -557,7 +560,7 @@ class Installer {
           // 转译/原生库错误先交给外层给出有证据的提示；清缓存并不能补齐 ABI，
           // 更不能在尚未决定下一步动作时声称正在切镜像或重试。
           if (e.code === 'APP_CRASHED') {
-            if (!e.crash || TRANSLATION_CRASH.test(e.crash) || NATIVE_LOAD_FAILURE.test(e.crash)) throw e;
+            if (!e.crash || TRANSLATION_CRASH.test(e.crash) || NATIVE_LOAD_FAILURE.test(e.crash) || JNI_NO_IMPLEMENTATION.test(e.crash)) throw e;
             if (!cacheRetried && attempt < 3) {
               cacheRetried = true;
               onLog('检测到应用启动异常，正在清理临时缓存并重试（不会删除个人数据）…');
@@ -593,13 +596,16 @@ class Installer {
     } catch (e) {
       const crash = String(e.crash || '');
       const unplannedRetry = /(?:会自动|正在自动|已自动).*(?:切换|重试)/.test(e.message || '');
-      if (e.code === 'APP_CRASHED' && (!crash || unplannedRetry || TRANSLATION_CRASH.test(crash) || NATIVE_LOAD_FAILURE.test(crash))) {
+      if (e.code === 'APP_CRASHED' && (!crash || unplannedRetry || TRANSLATION_CRASH.test(crash) || NATIVE_LOAD_FAILURE.test(crash) || JNI_NO_IMPLEMENTATION.test(crash))) {
         const evidence = abiEvidence || await runtimeAbiEvidence(rt.client);
-        const reason = TRANSLATION_CRASH.test(crash)
-          ? '崩溃日志涉及 ARM 转译层，应用与当前运行时可能不兼容；尚不能确认切换镜像能否解决。'
-          : NATIVE_LOAD_FAILURE.test(crash)
-            ? '原生库加载失败，也可能是应用自身缺少依赖，不能据此断言缺少 ARM 转译层。'
-            : '现有崩溃证据不足以确认 ARM 转译层故障，尚无已确定的安全镜像修复方案。';
+        const jniMissing = JNI_NO_IMPLEMENTATION.test(crash) && !TRANSLATION_CRASH.test(crash);
+        const reason = jniMissing
+          ? '应用自身的原生方法没有实现（JNI No implementation found），常见于加固壳 / 签名校验或原生库与当前模拟器 ABI 不兼容；不是缺少设备原生库，也与 ARM 翻译层无关。'
+          : TRANSLATION_CRASH.test(crash)
+            ? '崩溃日志涉及 ARM 转译层，应用与当前运行时可能不兼容；尚不能确认切换镜像能否解决。'
+            : NATIVE_LOAD_FAILURE.test(crash)
+              ? '原生库加载失败，也可能是应用自身缺少依赖，不能据此断言缺少 ARM 转译层。'
+              : '现有崩溃证据不足以确认 ARM 转译层故障，尚无已确定的安全镜像修复方案。';
         const err = new Error(
           `「${(app && app.label) || pkg}」启动失败：${reason}` + describeAbi(evidence)
           + '请检查崩溃日志及镜像兼容性；若实际 ABI 与所选镜像不符，可先保留数据冷启动以排除旧快照。'

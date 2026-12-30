@@ -54,6 +54,9 @@ async function test(name, fn) {
 }
 
 function runtime(dir, overrides = {}, globals = {}) {
+  const adbDefault = { isTransientBootStateError: () => false, isUnauthorizedError: () => false };
+  const deps = { ...overrides };
+  if (deps['./adb']) deps['./adb'] = { ...adbDefault, ...deps['./adb'] };
   const settings = { engine: { mode: 'builtin' }, runtime: {}, device: '' };
   const writes = [];
   const processes = new Map();
@@ -89,7 +92,7 @@ function runtime(dir, overrides = {}, globals = {}) {
     './provision': {}, './emulator': { EmulatorEngine: class {} }, './doctor': {}, './repair': {},
     './container': require('../src/core/container'), './guest': {}, './platform': { canProvision: true },
     './process-owner': processOwner, './layers': layers, './userdata': require('../src/core/userdata'),
-    ...overrides,
+    ...deps,
   }, globals);
   const rt = Object.create(Runtime.prototype);
   const root = path.join(dir, 'runtime');
@@ -268,6 +271,37 @@ async function main() {
     await f.rt.bootEmulator({ env: { accel: { ok: true } } });
     assert.equal(states, 1);
   });
+  await test('repeated transient device offline during boot does not trigger ADB reset', async (dir) => {
+    let now = 1700000000000, resets = 0;
+    class FakeDate extends Date { static now() { return now; } }
+    class ProbeClient {
+      constructor({ serial }) { this.serial = serial; }
+      async shell() { throw new Error('adb.exe: device offline'); }
+      async deviceState() { return 'offline'; }
+    }
+    const f = runtime(dir, {
+      './adb': {
+        AdbClient: ProbeClient,
+        isTransientBootStateError: (raw) => /device offline/.test(raw),
+        isUnauthorizedError: () => false,
+      },
+    }, { Date: FakeDate });
+    const owner = { pid: 42, started: 'boot-birth', owned: true };
+    f.processes.set(5554, owner); f.processes.set(5555, owner);
+    f.rt.adbPath = () => 'fixture-adb';
+    f.rt.emulator.running = () => true;
+    f.rt.emulator.resetAdbServer = async () => { resets++; throw new Error('must not reset'); };
+    f.rt.emulator.start = async ({ probe }) => {
+      for (let i = 0; i < 10; i++) {
+        now += 31000;
+        assert.equal(await probe({ serial: 'emulator-5554' }), 'pending');
+      }
+      return { ok: false, error: 'fixture ends after probes' };
+    };
+    const result = await f.rt.bootEmulator({ env: { accel: { ok: true } } });
+    assert.equal(result.ok, false);
+    assert.equal(resets, 0);
+  });
   for (const failure of ['construct', 'shell', 'reset-unauthorized', 'reset-offline']) {
     await test(`ADB ${failure} failure is terminal and preserves its original cause`, async (dir) => {
       let now = 1700000000000, constructions = 0, resets = 0;
@@ -275,7 +309,7 @@ async function main() {
       const original = Object.assign(new Error(`fixture ${failure} failed`), { code: 'INSTANCE_ADB_NOT_READY' });
       class ProbeClient {
         constructor({ serial }) { constructions++; if (failure === 'construct') throw original; this.serial = serial; }
-        async shell() { throw failure === 'shell' ? original : new Error('device offline'); }
+        async shell() { throw failure === 'shell' ? original : new Error(failure === 'reset-offline' ? 'error: closed' : 'device offline'); }
         async deviceState() { return failure === 'reset-unauthorized' ? 'unauthorized' : 'offline'; }
       }
       const f = runtime(dir, { './adb': { AdbClient: ProbeClient, isUnauthorizedError: () => false } }, { Date: FakeDate });

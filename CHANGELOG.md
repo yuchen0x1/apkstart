@@ -9,6 +9,37 @@ ApkStart 的版本变更记录。每个版本的完整发行说明见 GitHub Rel
 
 ### 变更
 
+## [0.12.3] — 2026-12-19
+
+> 修复本仓库 issue #44「开机失败 · ADB 服务恢复失败」；同步上游 0.6.7 的安装降级、窗口代理鉴权、开机隐藏窗与 ZIP 解压上限修复，并修复 0.12.2 提交后主分支单测夹具回归。
+
+### 修复
+
+- **私有 ADB 就绪必须可连接**：`Event loop starting` 只说明 adb 打印了日志，不再直接当就绪；启动后对 `127.0.0.1:<port>` 做一次 TCP 握手，拒绝连接时终止进程并尝试 `tcp:<port>` 回退写法，最终失败报 `INSTANCE_ADB_NOT_LISTENING`（issue #44）。
+- **父进程 5044 被占用时不再误用未知监听者**：`ensureServer` 在 `EADDRINUSE` 时先探测回环端口；连不上说明旧监听者正在退出或未监听，按 80ms 递增退避重试抢占最多 6 次，仍被占用但无可用服务时如实报 `INSTANCE_ADB_PORT_BUSY`，而不是继续走到 `ECONNREFUSED`。
+- **客机注册失败可恢复**：`registerEmulator` 的连接错误统一包装为带地址端口的 `INSTANCE_ADB_REGISTER_FAILED`；`resetAdbServer` 在注册失败时重启自有 ADB 服务并再注册一次。
+- **开机早期离线不误触发 ADB 重置**：`device offline` / `device not found` / `no devices/emulators found` 属于正常启动阶段，不再累计 `errStreak` 在约 25 秒时重启 ADB 服务、打断 ARM 转译镜像首次开机；仍先检查 `unauthorized` 授权卡住并保留冷启动自愈。
+- **安装降级（上游 #166）**：`install()` 与 `installMultiple()` 的安装替代参数全部带 `-d`，旧 AVD 残留更高 versionCode 时允许降级覆盖，不再报 `INSTALL_FAILED_VERSION_DOWNGRADE` 且找不到卸载入口。
+- **JNI 缺实现不再误报（上游 #202）**：`No implementation found for` 归因于应用自身原生方法 / 加固壳 / ABI 不兼容，不再套用「缺少设备原生库」与「自动切换镜像」文案，也不再清缓存重试。
+- **窗口代理回环鉴权（上游 #186）**：每次启动生成随机 16 字节 token 经 `-Token` 传入，Node 侧每条请求、钩子关闭与 `dispose` 都携带；`agent.ps1` 逐条校验，缺失 / 空 / 不匹配统一回 `{"ok":false,"error":"unauthorized"}`。调用超时或写入失败时从 `pending` 移除自身条目，避免残留条目吞掉后续响应。
+- **开机隐藏窗状态与计时（上游 5483bec）**：`_bootHideStart` 改为 0 哨兵，仅 `boothide on` 启动快扫，`boothide off` / `park` 清零后不再重开隐藏窗；`agent.ps1` 改用基于 `Stopwatch` 的 `TickMs()` 单调毫秒，替代会 32 位回绕的 `Environment.TickCount`。
+- **ZIP 解压上限（上游 5dd063b）**：`decodeEntry` 以「调用方上限」与「中央目录声明大小 + 1MB 余量」的较小值限制 `inflateRawSync` 输出，并核对解出长度与声明一致；`pipeEntry` 同样按声明大小 + 余量限制流式输出，伪造声明大小的解压炸弹在写完前中止。
+- **主分支单测夹具修复（0.12.2 后续）**：`preload` VM 夹具补上浏览器环境自带的 `setTimeout` / `clearTimeout`；`quit-lifecycle` 的 `app.whenReady()` 桩补上 `.catch()` 链式返回，恢复 `npm test` 在 Windows / Linux CI 的绿灯。
+
+### 改进
+
+- 新增 `test/v0123-recovery-test.js`（8 项）：JNI 文案、瞬时离线分类、ZIP 声明不符与解压炸弹（同步 / 流式）、合法 deflate、WinAgent token / 超时清理 / 脚本校验。
+- `test/instance-adb-test.js` 增至 49 项：新增真实回环握手拒绝失败关闭、注册错误码、父进程端口被占重试 / 失败关闭、注册失败重启重试；原就绪用例改为区分探针与注册连接。
+- `test/apk-orientation-test.js` 增加 JNI 缺实现不误诊、不清缓存不自动切换回归；`test/runtime-data-safety-test.js` 增加反复 `device offline` 不触发 ADB 重置回归并补齐 stub 导出。
+
+### 验证边界
+
+- 本机 Node 22.23.4 完整 `npm test` 退出码 0（含 `test/apk-orientation-test.js` 48 项、`test/auto-test.js`、`test/runtime-data-safety-test.js` 89 项与新增 `test/v0123-recovery-test.js` 8 项）。因本机未安装 Electron 二进制，运行时以 `ELECTRON_OVERRIDE_DIST_PATH` 指向空目录避免测试夹具触发 Electron 下载；真实 Electron 打包与界面验证由发布流水线完成。
+- `agent-compile.ps1`、`runtime-ownership-agent.ps1`、`pointer-hook-logic.ps1` 与原生窗口 C# 行为测试（以进程级 `PSExecutionPolicyPreference=Bypass` 运行）全部通过；`npm run readme:check`、`git diff --check` 通过。
+- 未在 issue #44 报告者的 Windows 10 机器、真实 emulator / ADB 端口竞争上复验；修复覆盖可复现的端口 `EADDRINUSE`、就绪握手、注册错误分类与重试路径。
+- 上游 0.6.7 的 `shell:open` scheme 校验经核对本仓库已有等价实现；构建来源证明（attestation）、内置手册与商店 MSIX 文档不适用，未移植。独立窗口 F11 隐藏窗修复（上游 20b891b）未单独移植（本仓库 `appwin` 已有 `standaloneActive` 跳过 `fitNow` 的路径）。
+- 未在真实 Android 应用上验证 `-d` 降级覆盖与 JNI 文案对应的 APK。
+
 ## [0.12.2] — 2026-12-05
 
 > 继续收敛 issue #38「第二次打开一直卡死」：0.12.1 只兜住了渲染进程的后半段，语言读取与主进程启动链仍有三个能让界面彻底停摆的缺口。

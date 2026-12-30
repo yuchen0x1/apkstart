@@ -22,7 +22,7 @@
 </p>
 
 <!-- version:start -->
-> 当前版本：**0.12.1**（2026-12-05）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
+> 当前版本：**0.12.3**（2026-12-19）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
 <!-- version:end -->
 
 ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载和管理所需的 Android 运行时，
@@ -46,16 +46,16 @@ ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载
 [查看 GitHub 当前正式发行及分平台下载](https://github.com/yuchen0x1/apkstart/releases/latest)
 
 <!-- latest:start -->
-### v0.12.1
+### v0.12.3
 
-> 修复六处「开发机上复现不了、用户机器上才暴露」的故障：版本比较、主界面启动兜底、设置写入被占用、接管实例不再存快照、扩容超时、快照假成功。对应上游 0.6.6 与 issue #162 的维护修复。
+> 修复本仓库 issue #44「开机失败 · ADB 服务恢复失败」；同步上游 0.6.7 的安装降级、窗口代理鉴权、开机隐藏窗与 ZIP 解压上限修复，并修复 0.12.2 提交后主分支单测夹具回归。
 
-- 版本比较改为语义化版本：`0.12.1-beta` 低于 `0.12.1`，`1.2` 等于 `1.2.0`，`+build` 构建元数据不参与比较。此前 `-` 之后的标记被当字符串数组元素比较，装了预发布版的用户会被判成「已经比正式版新」，永远收不到正式版更新；带构建号的标签还可能让同一版本反复提示更新。
-- 主界面启动改为逐步兜底：设置读取带三次退避重试，运行状态、应用列表、自检、首次引导各自失败只记日志不中断，轮询一定启动。此前任何一步 IPC 抛错都会把 `startPolling()` 一起跳过，界面永久停在初始状态只能重启软件（issue #38「第二次打开一直卡死」的直接嫌疑）。
-- 设置与清单保存：覆盖前留一份 `.bak`，改名为目标文件时遇到 `EPERM`/`EBUSY` 按 8/16/24ms 退避重试，仍失败则如实抛错、不改写原文件、不残留暂存文件。移动云盘 / OneDrive 同步、杀软实时扫描与另一个进程同时读都会让 Windows 的改名失败。
-- 接管上次退出留下的模拟器后，快照保存与空闲回收不再整体失效：新增 `markAdopted()` / `isAlive()`，接管实例按控制台端口是否响应判断存活，`running()` 仍只认本进程句柄。此前「第二次打开软件」之后本次会话再也不存 quickboot 快照。
-- 数据分区扩容：`resize2fs` 超时按镜像大小给（约 1 秒 / 60MB，下限 3 分钟、上限 30 分钟），超时或失败时报出真实原因而不是把 `null` 当错误码。此前固定 180 秒，机械盘上扩容会被中途 kill，留下「镜像文件撑大、文件系统没长」的半成品。
-- 快照保存不再假成功：保存前后对比 `snapshot.pb` 的 mtime / 大小，并识别 emulator 的 `save request is ignored` 回包；只有本次真的写了盘才算成功，避免下次开机加载到上一次的旧内存状态。
+- **私有 ADB 就绪必须可连接**：`Event loop starting` 只说明 adb 打印了日志，不再直接当就绪；启动后对 `127.0.0.1:<port>` 做一次 TCP 握手，拒绝连接时终止进程并尝试 `tcp:<port>` 回退写法，最终失败报 `INSTANCE_ADB_NOT_LISTENING`（issue #44）。
+- **父进程 5044 被占用时不再误用未知监听者**：`ensureServer` 在 `EADDRINUSE` 时先探测回环端口；连不上说明旧监听者正在退出或未监听，按 80ms 递增退避重试抢占最多 6 次，仍被占用但无可用服务时如实报 `INSTANCE_ADB_PORT_BUSY`，而不是继续走到 `ECONNREFUSED`。
+- **客机注册失败可恢复**：`registerEmulator` 的连接错误统一包装为带地址端口的 `INSTANCE_ADB_REGISTER_FAILED`；`resetAdbServer` 在注册失败时重启自有 ADB 服务并再注册一次。
+- **开机早期离线不误触发 ADB 重置**：`device offline` / `device not found` / `no devices/emulators found` 属于正常启动阶段，不再累计 `errStreak` 在约 25 秒时重启 ADB 服务、打断 ARM 转译镜像首次开机；仍先检查 `unauthorized` 授权卡住并保留冷启动自愈。
+- **安装降级（上游 #166）**：`install()` 与 `installMultiple()` 的安装替代参数全部带 `-d`，旧 AVD 残留更高 versionCode 时允许降级覆盖，不再报 `INSTALL_FAILED_VERSION_DOWNGRADE` 且找不到卸载入口。
+- **JNI 缺实现不再误报（上游 #202）**：`No implementation found for` 归因于应用自身原生方法 / 加固壳 / ABI 不兼容，不再套用「缺少设备原生库」与「自动切换镜像」文案，也不再清缓存重试。
 <!-- latest:end -->
 
 完整发行历史见 [发行说明](docs/releases/release-notes.md)；开发变更记录见 [CHANGELOG.md](CHANGELOG.md)。

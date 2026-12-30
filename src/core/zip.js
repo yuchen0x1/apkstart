@@ -32,11 +32,14 @@ function rejectDestination(dest, error) {
 function pipeEntry(source, entry, dest, opts = {}) {
   let crc = 0;
   let bytes = 0;
+  // 声明大小来自文件本身、不可信：流式路径同样要有独立上限，不能按伪造声明
+  // 无限写出；声明的 uncompSize 之外再留 1MB 容忍个别写入器的填充。
+  const byteLimit = Number.isFinite(opts.maxBytes) ? opts.maxBytes : entry.uncompSize + INFLATE_SLACK;
   const verify = new Transform({
     transform(chunk, _encoding, cb) {
       if (opts.verify) crc = crc32(chunk, crc);
       bytes += chunk.length;
-      if (Number.isFinite(opts.maxBytes) && bytes > opts.maxBytes) return cb(new Error(`条目解压大小超过安全上限: ${entry.name}`));
+      if (bytes > byteLimit) return cb(new Error(`条目解压大小超过声明或安全上限: ${entry.name}`));
       cb(null, chunk);
     },
     flush(cb) {
@@ -70,6 +73,9 @@ const MAX32 = 0xffffffff;
 const MAX16 = 0xffff;
 // read() 单条目上限：超过就要求调用方走 pipeTo（流式），避免整块进内存
 const MAX_READ = 256 * 1024 * 1024;
+// 解压输出上限相对声明值的余量：中央目录的 uncompSize 原则上是精确值，
+// 留 1MB 容忍个别写入器的填充，超出的部分一律按伪造/损坏处理
+const INFLATE_SLACK = 1024 * 1024;
 
 function readLimit(entry, opts) {
   const limit = opts.maxBytes == null ? MAX_READ : Math.min(MAX_READ, opts.maxBytes);
@@ -79,17 +85,25 @@ function readLimit(entry, opts) {
 }
 
 function decodeEntry(raw, entry, limit) {
+  // 上限取「调用方/全局上限」与「中央目录声明 + 余量」的较小值：声明报小、
+  // 实际展开成 GB 级的条目（解压炸弹）在同步 inflate 阶段就必须停下。
+  const maxOutput = Math.min(limit, entry.uncompSize + INFLATE_SLACK);
   let data;
   if (entry.method === 0) data = raw;
   else if (entry.method === 8) {
     // 不能只相信中央目录：声明很小的条目也可能解出巨量内容。
-    try { data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, limit) }); }
+    try { data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, maxOutput) }); }
     catch (error) {
-      if (error.code === 'ERR_BUFFER_TOO_LARGE') throw new Error(`条目解压大小超过安全上限: ${entry.name}`);
+      if (error.code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new Error(`条目解压大小超过声明或安全上限（声明 ${entry.uncompSize}）: ${entry.name}`);
+      }
       throw error;
     }
   } else { throw new Error(`不支持的压缩方式 ${entry.method}: ${entry.name}`); }
   if (data.length > limit) throw new Error(`条目解压大小超过安全上限: ${entry.name}`);
+  if (data.length !== entry.uncompSize) {
+    throw new Error(`条目解压大小与声明不符（声明 ${entry.uncompSize}，实际 ${data.length}）: ${entry.name}`);
+  }
   return data;
 }
 

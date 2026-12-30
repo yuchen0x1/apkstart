@@ -73,13 +73,22 @@ function friendlyInstallError(raw) {
 /** 把启动后的崩溃日志翻译成能看懂的原因 */
 function friendlyLaunchError(raw, pkg) {
   const t = String(raw || '');
+  // 「No implementation found for ...」是 JNI 找不到同名原生实现（典型是加固壳
+  // 自己的 MyJni/JNI_OnLoad 或应用私有 .so 未加载），不是 dlopen 找不到库文件。
+  // 旧实现把它并入 UnsatisfiedLinkError 分支，提示「缺少设备原生库、会自动切
+  // 兼容镜像」，让用户白等一次并不存在的镜像切换（上游 #202）。
+  if (/No implementation found for/i.test(t)) {
+    return `${pkg || '应用'} 启动后崩溃：应用自身的原生方法没有实现（JNI No implementation found），`
+      + '常见于加固壳 / 签名校验或原生库与当前模拟器 ABI 不兼容。这不是缺少设备原生库，'
+      + '也与 ARM 翻译层是否启用无关；可查看崩溃日志或尝试其他版本的应用包。';
+  }
   if (/DoBadTrampoline|libndk_translation|houdini|SIGABRT.*arm/i.test(t)) {
-    return `${pkg || '应用'} 启动后崩溃：ARM 翻译层与该应用的信号处理不兼容。`
-      + 'ApkStart 会自动切换到 Android 14 兼容镜像后重试。';
+    return `${pkg || '应用'} 启动后崩溃：ARM 翻译层与该应用的信号处理不兼容；`
+      + '需切换到带 ARM 翻译层的兼容镜像后重试（不会自动清空数据）。';
   }
   if (/UnsatisfiedLinkError|dlopen failed|couldn't find "lib|\.so.*not found/i.test(t)) {
-    return `${pkg || '应用'} 启动后崩溃：缺少设备原生库（应用可能只提供 ARM 版本）。`
-      + '会自动切换到带 ARM 翻译层的兼容镜像后重试。';
+    return `${pkg || '应用'} 启动后崩溃：缺少可加载的设备原生库（应用可能只提供 ARM 版本）。`
+      + '是否切换到带 ARM 翻译层的兼容镜像需结合客机 ABI 判断。';
   }
   if (/ClassNotFoundException|NoClassDefFoundError|AndroidRuntime/i.test(t)) {
     return `${pkg || '应用'} 启动即崩溃（应用内部异常，可能与模拟器环境或缺少 Google 服务有关）。`;
@@ -182,6 +191,11 @@ function parseDeviceState(text, serial) {
 /** 从「允许 USB 调试」对话框未确认导致的 shell 报错里识别出 unauthorized */
 function isUnauthorizedError(raw) {
   return /\bunauthorized\b|no permissions|confirm.*(allow|debug)/i.test(String(raw || ''));
+}
+
+/** 开机早期「设备还没上线 / 还没就绪」是正常状态，不是 ADB 传输故障。 */
+function isTransientBootStateError(raw) {
+  return /device\s+(?:'[^'\n]*'\s+)?(?:offline\b|not found\b)|no devices\/emulators found/i.test(String(raw || ''));
 }
 
 /** 从 `pm path <pkg>` 的输出里取出每个 APK（含 split 分片）的真实路径 */
@@ -463,9 +477,12 @@ class AdbClient {
     const file = staged.path;
     const variants = [
       // -g 自动授予运行时权限，省掉应用里的授权弹窗；部分镜像不支持则自动降级去掉
-      ['install', '-r', '-t', '-g', '--bypass-low-target-sdk-block', file],
-      ['install', '-r', '-t', '--bypass-low-target-sdk-block', file],
-      ['install', '-r', '-t', file],
+      // -d 允许版本降级：旧 AVD / 残留更高 versionCode 时覆盖安装会报
+      // INSTALL_FAILED_VERSION_DOWNGRADE，用户却找不到可卸载的条目（#166）。
+      ['install', '-r', '-t', '-d', '-g', '--bypass-low-target-sdk-block', file],
+      ['install', '-r', '-t', '-d', '--bypass-low-target-sdk-block', file],
+      ['install', '-r', '-t', '-d', file],
+      ['install', '-r', '-d', file],
       ['install', '-r', file],
     ];
     let last = '';
@@ -526,7 +543,7 @@ class AdbClient {
     const totalBytes = staged.reduce((n, s) => n + (fs.existsSync(s.path) ? fs.statSync(s.path).size : 0), 0);
     const timeout = installTimeoutMs(totalBytes);
     try {
-      for (const extra of [['-r', '-t', '--bypass-low-target-sdk-block'], ['-r', '-t']]) {
+      for (const extra of [['-r', '-t', '-d', '--bypass-low-target-sdk-block'], ['-r', '-t', '-d'], ['-r', '-t']]) {
         try {
           // eslint-disable-next-line no-await-in-loop
           const { stdout } = await this.exec(['install-multiple', ...extra, ...files], { timeout });
@@ -1051,5 +1068,5 @@ class AdbClient {
 module.exports = {
   AdbClient, AdbError, parseStatList, friendlyInstallError, friendlyLaunchError,
   componentArg, parseResolvedActivity, shellQuote,
-  parseDeviceState, isUnauthorizedError, parsePmPaths,
+  parseDeviceState, isUnauthorizedError, isTransientBootStateError, parsePmPaths,
 };
