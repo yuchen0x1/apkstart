@@ -2,6 +2,34 @@
 
 更新：2026-12-30。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
 
+## v0.12.6 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.6)：GitHub API 显示 `published_at = 2026-12-30T15:02:45Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `553eba21724412c7fcfbe4589deac42818ab06df`，目标提交 `9ae5861a81e44343cd860f63fa07128bb8de7a77`（PR [#49](https://github.com/yuchen0x1/apkstart/pull/49) squash 合并），发布时与远程 `main` 一致。
+- [Release 流水线 52774769754](https://github.com/yuchen0x1/apkstart/actions/runs/52774769754)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功；[PR #49 检查](https://github.com/yuchen0x1/apkstart/pull/49)的 CI、CodeQL、Dependency review 与 UI 夹具均通过。
+- 内容：全量复核上游 142 条开放 Issue 并分类记录（60 条已有代码/测试覆盖、37 条部分覆盖或待复验、35 条平台/功能边界、10 条信息不足或应用/硬件特异）；新增 `DATA_CORRUPT`、`SNAPSHOT_PENDING`、`ADB_OFFLINE`、`EMULATOR_FASTFAIL` 启动诊断，快照锁清理覆盖 `snapshot.lock.lock`。未改变数据格式或 Android 运行时；实现边界见 [CHANGELOG](CHANGELOG.md)、[发行说明](.github/release-notes-v0.12.6.md) 与 [上游问题审计](docs/UPSTREAM-ISSUES-AUDIT.md)。
+- 分支清理：远程仅保留 `main`，本轮临时分支已删除；本地无额外分支，无开放 PR。
+- Issue 处理：上游 142 条问题均按代码/测试、部分覆盖、平台边界与信息不足分类，未在报告者设备复验 #175、#196、#212、#213、#219，不宣称已彻底根治，也未关闭未复验问题；本仓库 [#46](https://github.com/yuchen0x1/apkstart/issues/46)（TCG 访问冲突）仍无法复现，保持开放。
+- 本地验证：完整 `npm test` 退出码 0；`node test/auto-test.js` 118/118、`node --test test/runtime-data-safety-test.js` 89/89；`npm run readme:check` 与 release-notes 相关测试通过。PowerShell 受本机执行策略限制的脚本用例按原样跳过，未计为通过。
+- 安全核查：GitHub Dependabot、Code Scanning、Secret Scanning 开放告警均为 0；本轮未改依赖。`npm audit` 因本机访问 npm registry 的 TLS 连接未完成，未据此宣称 0 漏洞。
+
+### 正式资产逐项核对
+
+已从正式 Release 下载四项清单元数据并核对 GitHub API 的 8 项资产字节数、`sha256:` digest 与 `uploaded` 状态。`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过；`latest.json` 经 `verifyLatestManifest` 校验通过（version `0.12.6`，4 个程序资产，releaseNotes 与正式发布正文一致）；`SHA256SUMS`、旧版更新清单、`latest.json` 与 GitHub API 元数据逐项一致；Release 正文内隐藏清单与下载的 JSON/签名逐字节一致，旧版客户端可据此收到 v0.12.6 更新提示。便携 zip 150379679 字节（约 143.41 MiB），低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.6-win64-portable.zip` | 150379679 | `1d8408fe437c5ff77c0025a5d725d37f92e5c763842d14ddaef714ed707adf57` |
+| `ApkStart-0.12.6-Setup.exe` | 121697664 | `7fac9be0b001ea127a7a38f17db9cbdb019d9b645846feff27e09edec30ec3a3` |
+| `ApkStart-0.12.6-x86_64.AppImage` | 135576834 | `f7479f0d22e72453f775557c7493d33b3781023890c15970c256e3b9dde1c8fb` |
+| `ApkStart-0.12.6-amd64.deb` | 109254204 | `51dba33f67b40a258311f32fb143ca2cdaa52654821c9d9c937f5431492ed099` |
+| `ApkStart-update.json` | 628 | `ac4a0d3e0897fe768f18971227d26e760c5eb18928affbe70e7f99c3c0967f8a` |
+| `ApkStart-update.json.sig` | 64 | `363de771265a22f15de42f6a43ae038d0c149020c7a45353085e31677ab739ff` |
+| `SHA256SUMS` | 384 | `2ac73461568a2f2675bd813a69104d0f3ef5e2b0b5e2a7d81b1a0a575722c6d5` |
+| `latest.json` | 6964 | `df4874d5ae6d477f16b5e0a753c8776317102f602bcce4747a71a60138389f35` |
+
+- 未下载运行安装程序，未执行真实升级，也未在报告者 Android / WHPX / GPU 或多显示器环境复验；上述结果证明构建、签名、清单与发布资产完整性，不证明安装、升级、回滚或设备运行成功。
+
 ## v0.12.5 · 已正式发布并核验
 
 - [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.5)：GitHub API 显示 `published_at = 2026-12-30T14:43:42Z`，`isDraft = false`、`isPrerelease = false`。
