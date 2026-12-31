@@ -70,6 +70,17 @@ test('TCG 模式下连续崩溃：保留加速入口，不断言根因或承诺�
   assert(!/崩溃点在模拟器|而不是显卡驱动|唯一的真修复|才(?:能)?稳定开机/.test(text), text);
 });
 
+test('无加速 / TCG 崩溃方案提供「重装为稳定版运行时」，并明确 37.x 已不支持纯软件模拟', () => {
+  for (const code of ['ACCEL', 'TCG_CRASH', 'EMULATOR_CRASH_LOOP']) {
+    const p = planOf(code, { accel: { ok: false, kind: '', note: '' } });
+    assert(p.actions.some((a) => a.id === 'runtime-stable'), `${code} 缺稳定版运行时动作`);
+  }
+  const accelPlan = planOf('ACCEL', { accel: { ok: false, kind: '', note: '' } });
+  assert(!accelPlan.actions.some((a) => a.id === 'low-spec'), '37.x 已移除 TCG，ACCEL 不应再引导无加速低配重试');
+  const text = [accelPlan.headline, ...accelPlan.why].join('；');
+  assert(/37\.x/.test(text) && /不支持纯软件模拟/.test(text), `要说明 37.x 不再支持纯软件模拟：${text}`);
+});
+
 test('跨 GPU/加速组合连续崩溃：只导出报告，不自动再开机', () => {
   const p = planOf('EMULATOR_CRASH_LOOP');
   assert.strictEqual(p.level, 'blocked');

@@ -104,9 +104,17 @@ async function withStartFixture(run) {
     // 低配档会把软件渲染提前，避免 host 初始化失败后再白等一轮；
     // 高配机器仍由 chooseProfile 保持 host 首选。
     assert(/swangle|software|swiftshader/.test(p.gpu), `低配无加速机器应优先软件渲染，实际 ${p.gpu}`);
-    // accel 关闭时的保底参数必须是软件渲染，否则 TCG 下无 GPU 可用
-    const lastResort = doctor.planVariants(p).find((v) => v.lastResort);
-    assert(lastResort && /software|swiftshader/.test(lastResort.gpu), '保底方案必须用软件渲染');
+    // 37.x 起官方已移除 TCG：无加速时不再生成 accel:'off' 的多档重试，
+    // 只留一档交由 emulator 用官方「需要硬件加速」错误失败，避免强制 TCG 触发 0xC0000005。
+    const variants = doctor.planVariants(p);
+    assert(variants.length === 1, `37.x 无加速只应尝试 1 档，实际 ${variants.length}`);
+    assert(variants[0].accel !== 'off' && variants[0].accelOk === false, '37.x 不能再强制 -accel off');
+    assert(/硬件加速/.test(variants[0].label), `标签应说明需要硬件加速：${variants[0].label}`);
+    assert(!/-accel off/.test(variants[0].accel), '变体不应带 -accel off');
+    // 旧版运行时（<37）仍保留 TCG 兜底
+    const legacy = doctor.chooseProfile({ host, accel: { ok: false }, emulatorVersion: '36.4.0', diskMB: 20000, port: 5554, adbPort: 5044 });
+    const legacyLast = doctor.planVariants(legacy).find((v) => v.lastResort);
+    assert(legacyLast && /software|swiftshader/.test(legacyLast.gpu), '旧版 TCG 保底方案必须用软件渲染');
     // 数据分区默认按磁盘余量给 4/8/16/24GB（不再写死 6G），且可以被设置覆盖
     assert(p.dataMB >= 4096 && p.dataMB <= 24576, `数据分区应在 4~24GB，实际 ${p.dataMB}`);
     const big = doctor.chooseProfile({
@@ -154,14 +162,21 @@ async function withStartFixture(run) {
     // 「点同意并继续」进主界面后整屏黑。swangle 同样是软件渲染，合成路径正常。
     assert(visible[0].gpu === 'swangle', `可见模式首选应为 swangle，实际 ${visible[0].gpu}`);
     assert(!visible[0].lastResort && visible[0].snapshot !== false);
-    // 关加速的最后一档仍必须是最保守的 software（慢但最兼容）
+    // 37.x 已移除 TCG：重试矩阵不再追加关加速的兜底档
     const all = doctor.planVariants(p, { preferSoftware: true });
-    assert(all[all.length - 1].accel === 'off', '最后一档必须是关加速的兜底');
+    assert(all.every((v) => v.accel !== 'off'), '37.x 不应再有 accel=off 兜底');
+    // 旧版运行时（<37）最后一档仍必须是最保守的 software
+    const legacy = doctor.chooseProfile({
+      host: doctor.hostInfo(), accel: { ok: true }, emulatorVersion: '36.4.0',
+      diskMB: 50000, port: 5554, adbPort: 5044,
+    });
+    const legacyAll = doctor.planVariants(legacy, { preferSoftware: true });
+    assert(legacyAll[legacyAll.length - 1].accel === 'off', '旧版最后一档必须是关加速的兜底');
   });
 
   await test('重试矩阵：从最优到最保守，包含软件模拟与冷启动兜底', () => {
     const p = doctor.chooseProfile({
-      host: doctor.hostInfo(), accel: { ok: true }, emulatorVersion: '37.3.8.0',
+      host: doctor.hostInfo(), accel: { ok: true }, emulatorVersion: '36.4.0',
       diskMB: 50000, port: 5554, adbPort: 5044,
     });
     const v = doctor.planVariants(p);
@@ -180,6 +195,29 @@ async function withStartFixture(run) {
       '已经放宽的软件模拟超时不能被缩短');
     assert(doctor.bootTimeoutFor({ accel: 'on', bootTimeoutMs: 0 }) === 240000,
       '硬件档缺省超时应保持 4 分钟');
+  });
+
+  await test('emulator 37.x 已移除 TCG：不再强制 -accel off，也不轮换注定同码崩溃的 GPU 后端', () => {
+    assert(doctor.supportsSoftwareTcg('37.4.5.0') === false && doctor.supportsSoftwareTcg('37.3.10.0') === false,
+      '37.x 应判定为不支持纯软件模拟');
+    assert(doctor.supportsSoftwareTcg('36.4.9.0') === true && doctor.supportsSoftwareTcg('') === true,
+      '旧版/未知版本仍保留原有判断');
+    const host = doctor.hostInfo();
+    const hardware = doctor.chooseProfile({ host, accel: { ok: true }, emulatorVersion: '37.4.5.0', diskMB: 50000, port: 5554, adbPort: 5044 });
+    const hv = doctor.planVariants(hardware);
+    assert(hv.length >= 1 && hv.every((v) => v.accel !== 'off'), '37.x 有加速时不应再生成关加速兜底档');
+    assert(hv.every((v) => /硬件加速/.test(v.label)), '37.x 硬件档标签应写明硬件加速');
+    const noAccel = doctor.chooseProfile({ host, accel: { ok: false }, emulatorVersion: '37.4.5.0', diskMB: 50000, port: 5554, adbPort: 5044 });
+    assert(noAccel.softwareTcg === false, '无加速档案应带 softwareTcg=false');
+    const na = doctor.planVariants(noAccel);
+    assert(na.length === 1 && na[0].accel === 'on' && na[0].accelOk === false,
+      `无加速时只应留一档「需要硬件加速」，实际 ${JSON.stringify(na.map((v) => [v.accel, v.accelOk]))}`);
+    assert(na[0].snapshot === false && /硬件加速/.test(na[0].label), '该档不保存快照并明确提示需要硬件加速');
+    const { EmulatorEngine } = require('../src/core/emulator');
+    const emu = new EmulatorEngine(path.join(__dirname, '..'));
+    const args = emu.buildArgs({ gpu: 'software', memoryMB: 2048, cores: 2, accel: na[0].accel, snapshot: false }).join(' ');
+    assert(!/-accel/.test(args), `不再传 -accel off：${args}`);
+    assert(!emu.env(TMP, { accel: na[0].accel }).ANDROID_I_WANT_MY_TCG, '不再设置未公开的 ANDROID_I_WANT_MY_TCG');
   });
 
   await test('镜像换盘不算换镜像：sysdir 换了目录不该清用户数据', () => {
@@ -820,7 +858,7 @@ async function withStartFixture(run) {
 
   await test('关加速的兜底档自带更长超时（否则兜底等于没兜底）', () => {
     const p = doctor.chooseProfile({
-      host: doctor.hostInfo(), accel: { ok: true }, emulatorVersion: '37.3.8.0',
+      host: doctor.hostInfo(), accel: { ok: true }, emulatorVersion: '36.4.0',
       diskMB: 50000, port: 5554, adbPort: 5044,
     });
     const off = doctor.planVariants(p).filter((v) => v.accel === 'off');

@@ -114,6 +114,7 @@ function fixture(t, { canEmbed = true } = {}) {
   const state = {
     owner, healthy: true, saveOk: true, toolFailure: null, noResize: false, e2fsckStatus: 0,
     startupLines: [], accel: { ok: true, kind: 'whpx' }, gpuInfo: null,
+    emulatorVersion: '37.4.1',
   };
   const processOwner = {
     pidOnPort: async () => state.owner?.pid || 0,
@@ -203,7 +204,7 @@ function fixture(t, { canEmbed = true } = {}) {
     homedir: () => root, tmpdir: () => root,
   };
   const env = {
-    accel: state.accel, emulator: { ok: true, version: '37.4.1' }, sysimg: { ok: true },
+    accel: state.accel, emulator: { ok: true, get version() { return state.emulatorVersion; } }, sysimg: { ok: true },
     adb: { ok: true }, qemu: { ok: true }, hypervisor: {},
   };
   class Provisioner {
@@ -879,6 +880,10 @@ test('GPU mode refusal records bounded evidence rather than an unsupported gener
 for (const backend of ['host', 'swangle', 'software', 'lavapipe']) {
   test(`manual ${backend} survives failed production start retries without recording a bad GPU`, async (t) => {
     const f = fixture(t);
+    // 37.x 已移除 TCG，重试矩阵只剩硬件档；这里用仍支持 TCG 的 36.4.9 验证三档重试
+    // （硬件档 → 关加速兜底 → 保守冷启动）都保留手动后端。
+    f.state.emulatorVersion = '36.4.9';
+    f.emu._emuVersion = '36.4.9';
     Object.assign(f.settings.engine, {
       windowMode: 'embedded', gpuMode: backend, badGpu: '37.4.1|host',
     });

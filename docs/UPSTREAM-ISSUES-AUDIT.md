@@ -4,6 +4,11 @@
 >
 > **已修**：当前代码有明确修复和回归覆盖。**本轮新修**：在 0.10.4 中新增。**部分**：有诊断、降级或安全兜底，但仍需要对应 APK、硬件或系统复验。**平台/功能边界**：不是当前 Windows/Linux x86_64 内置后端能承诺的功能。
 
+## 2026-12-31 本仓库 Issue #46 修复（v0.12.7）
+
+- **#46（无硬件加速 TCG 崩溃）**：已定位并修复。本机复现确认 Android Emulator 37.x 官方移除 TCG（`emulator -help-accel` 标注 `off` 为 UNSUPPORTED），强制 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 后 37.4.5 与 37.3.10 均在开机瞬间以 `0xC0000005` 崩溃（37.4.5 转储为 qemu 空指针解引用）；同时旧 `resolveEmulatorUrl()` 取索引首个包，默认装成 Canary 37.4.5（报告者运行时即 Canary 37.4.4）。修复：37.x 不再生成 `accel:'off'` 档（无加速时落到 `ACCEL` 诊断与一键开启硬件加速），`pickStableEmulator()` 只选 `channel-0` 官方稳定版，修复方案新增「重装为稳定版运行时」。
+- 回归：`test/auto-test.js`、`test/engine-test.js`、`test/repair-test.js`、`test/gpu-info-test.js`、`test/snapshot-partition-safety-test.js`；本地完整 `npm test` 退出码 0。未在报告者 Windows 10 / i5-6500 环境复验，不宣称纯软件模拟可用。
+
 ## 2026-12-30 上游全量开放 Issue 复核（v0.12.6）
 
 本次通过 GitHub API 拉取上游 `RoutineMiku/apkstart` 全部 **142 条开放 Issue**（不含 PR）。上游 `main` 仍为 0.6.7 的 `4d3dba4`，本次没有新的上游提交可移植。下表按编号覆盖全部 142 条；分类只表示本仓库的代码与测试证据，不代替报告者机器复验，也不能替上游关闭 Issue。
@@ -30,7 +35,7 @@
 ### 验证边界
 
 - 本地定向：`node test/auto-test.js` 118 通过、0 失败；`node --test test/runtime-data-safety-test.js` 89 通过、0 失败。完整 `npm test` 以本次发布前执行结果为准。
-- 不把自动测试夹具当作真实 Android 34 / WHPX / GPU 环境验收；不因分类覆盖而关闭任何上游 Issue（本仓库对上游无写权限），也不关闭本仓库仍未复现的 #46。
+- 不把自动测试夹具当作真实 Android 34 / WHPX / GPU 环境验收；不因分类覆盖而关闭任何上游 Issue（本仓库对上游无写权限）。本仓库 #46 已在 v0.12.7 定位根因、修复并关闭。
 
 ## 2026-12-30 上游同步（v0.12.5）
 
@@ -43,7 +48,7 @@
 | [#217 v0.6.7 安卓无法开机（`init_user0_failed`、ext4 仅 64MB）](https://github.com/RoutineMiku/apkstart/issues/217) | **部分覆盖，未在报告者设备复验** | 本仓库 `ensureDataPartition()` 现在对已有 userdata 与新建 seed 均在 `resize2fs` 前执行 `e2fsck -fy`，接受 0/1/2；已有 userdata 的加密位清除与恢复放在 `try/finally`，e2fsck 失败也恢复 ENCRYPT 位并阻止启动；ext4 容量不足且存在 `.qcow2` 时停止修改基础镜像和 overlay，提示备份后走修复流程；诊断新增 `DATA_PARTITION_FULL`（`init_user0_failed` + ENOSPC 同时出现），并收紧 `SNAPSHOT` 只匹配明确的加载失败/损坏文本。注：上游称新建 seed 不是 clean 状态，本仓库 `buildEmptyExt4` 自建 seed 会将 `s_state` 写为 clean，但本版仍统一先检查。 |
 | [#219 退出后 qemu-system-x86_64 残留](https://github.com/RoutineMiku/apkstart/issues/219) | **既有保护，未新增修改** | 报告未填写 ApkStart 版本、Windows 版本与虚拟化环境。本仓库已有 `before-quit` 退出清理、runtime 进程所有权校验，以及 `test/quit-lifecycle-test.js`、`test/runtime-ownership-test.js` 覆盖；未取得报告者环境日志，不能宣称该现场已修复。 |
 | [#218 占用空间大](https://github.com/RoutineMiku/apkstart/issues/218) | **信息不足** | 正文仅有磁盘占用截图，无版本、目录大小明细或可操作诉求；运行时、系统镜像、AVD 与应用的占用说明已在 README 中提供，本轮未改动。 |
-| [#46 TCG 访问冲突](https://github.com/yuchen0x1/apkstart/issues/46)（本仓库） | **保持开放** | 仍为 Windows 10 无可用硬件加速下 Android 34 ARM 转译镜像的 `0xC0000005`，尚未复现；已有诊断与排查指引，不宣称本次修复。 |
+| [#46 TCG 访问冲突](https://github.com/yuchen0x1/apkstart/issues/46)（本仓库） | **v0.12.7 已修复并关闭** | 根因：37.x 官方移除 TCG，强制 TCG 必崩；且默认运行时误选 Canary。修复：37.x 不再安排 `accel:'off'` 档、默认只装官方稳定版、修复方案提供重装稳定版运行时。未在报告者设备复验。 |
 
 ### 本轮实现与验证边界
 

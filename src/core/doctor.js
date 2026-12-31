@@ -109,6 +109,22 @@ function versionNumbers(v) {
 }
 
 /**
+ * 当前运行时是否还支持纯软件模拟（TCG）。
+ *
+ * Android Emulator 37.x 的官方帮助已明确写：
+ *   off  UNSUPPORTED: software CPU emulation (TCG) is no longer supported
+ * 强制用未公开的 ANDROID_I_WANT_MY_TCG=yes 放行后，qemu 在打印完
+ * 「Userspace boot properties / androidboot.veritymode=enforcing」后固定以
+ * 0xC0000005 崩溃（issue #46 的 37.4.4 与本机 37.4.5 / 37.3.10 都复现，
+ * swangle / software / guest / lavapipe / swiftshader 与 1/2/4 核结果相同）。
+ * 所以 37 起不再安排 accel:'off' 的启动尝试，直接走「需要硬件加速」结论。
+ */
+function supportsSoftwareTcg(emulatorVersion) {
+  const [major] = versionNumbers(emulatorVersion);
+  return !(major >= 37);
+}
+
+/**
  * emulator 36.4.9 起把 swiftshader_indirect 标记为弃用，新增 -gpu software。
  * 37.x 上传 swiftshader_indirect 会出现 GL 初始化失败/直接退出（设备差异很大）。
  * 因此必须按版本挑候选，且每个候选都有退路。
@@ -475,6 +491,8 @@ function chooseProfile({
     // 低配档即使有加速（弱 CPU）也要多给两分钟，别让它在快开完时被砍。
     bootTimeoutMs: accelOk ? (spec ? 420000 : 240000) : 600000,
     emulatorVersion,
+    // 37.x 起官方移除 TCG：无加速时不再强制软件模拟，直接给「需要硬件加速」结论。
+    softwareTcg: supportsSoftwareTcg(emulatorVersion),
     host,
   };
 }
@@ -532,6 +550,29 @@ function planVariants(profile, { preferSoftware = false } = {}) {
       ordered.unshift(pref);
       ordered.length = Math.min(ordered.length, 2);
     }
+  }
+  // 37.x 起官方移除纯软件模拟（TCG）：不再生成 accel:'off' 尝试。
+  // 没有可用加速器时只留一档「需要硬件加速」，让 emulator 用官方错误退出并落到 ACCEL 结论，
+  // 而不是强制未公开的 TCG 开关、再做注定同码 0xC0000005 崩溃的 GPU 轮换。
+  if (profile.softwareTcg === false) {
+    if (profile.accelOk === false) {
+      return [{
+        ...profile,
+        gpu: safeGpu,
+        accel: 'on',
+        accelOk: false,
+        label: `${safeGpu} / 需要硬件加速（未检测到可用加速器）`,
+        wipe: false,
+        snapshot: false,
+      }];
+    }
+    return ordered.map((gpu) => ({
+      ...profile,
+      gpu,
+      label: `${gpu} / 硬件加速`,
+      wipe: false,
+      snapshot: profile.snapshot !== false,
+    }));
   }
   for (const gpu of ordered) {
     // snapshot 跟随 profile：低配档在磁盘紧张时会关掉快照（ram.bin 放不下），
@@ -904,8 +945,8 @@ function timeoutDiagnosis({ accelOk = true, seconds = 0 } = {}) {
 function noAccelDiagnosis() {
   return {
     code: 'ACCEL',
-    title: '本机没有可用的硬件加速，软件模拟没能起来',
-    hint: 'x86_64 安卓镜像在多数 CPU 上必须有 WHPX 或 AEHD 才能开机。'
+    title: '本机没有可用的硬件加速，模拟器无法开机',
+    hint: 'Android Emulator 37.x 已不再支持纯软件模拟（TCG），x86_64 镜像必须有 WHPX 或 AEHD 才能开机。'
       + '打开「设置 → 性能与资源」点「一键开启硬件加速」，程序会自动申请管理员权限并开启对应功能；'
       + '完成后重启电脑。BIOS 里的 SVM / VT-x 也需要是开启状态。',
   };
@@ -922,10 +963,12 @@ function tcgCrashDiagnosis() {
     code: 'TCG_CRASH',
     title: '纯软件模拟（TCG）下重复访问冲突',
     hint: '多轮关闭硬件加速的启动尝试都以 0xC0000005 退出，'
-      + '当前证据不能确定是运行时、显卡驱动还是其他系统组件导致。请到「设置 → 性能与资源」点「一键开启硬件加速」，'
+      + '当前证据不能确定是运行时、显卡驱动还是其他系统组件导致。'
+      + 'Android Emulator 37.x 已不再支持纯软件模拟；如果当前运行时是 37.4.x 测试版（Canary），'
+      + '可以更新运行时（重装为官方稳定版）再试。请到「设置 → 性能与资源」点「一键开启硬件加速」，'
       + '程序会自动开启 WHPX 或安装 AEHD（会弹管理员授权，完成后重启电脑）；'
       + '若提示 BIOS 虚拟化未开，需先重启进 BIOS 打开 AMD SVM / Intel VT-x。'
-      + '仍失败再更新运行时引擎并导出诊断报告。',
+      + '仍失败再导出诊断报告。',
   };
 }
 
@@ -1189,7 +1232,7 @@ function vcRedistOk() {
 
 module.exports = {
   hostInfo, hostBranding, systemVendor, looksVirtual, freeDiskMB, isAsciiPath, shortPath, lcdFor, orientLcd, liteProfile,
-  versionNumbers, gpuCandidates, machineTier, lowSpecProfile, chooseProfile, planVariants,
+  versionNumbers, gpuCandidates, supportsSoftwareTcg, machineTier, lowSpecProfile, chooseProfile, planVariants,
   gpuFailureContext, rememberedGpuFailure, GPU_BACKOFF_MS,
   bootTimeoutFor, BOOT_TIMEOUT_MS,
   accelUsable,
