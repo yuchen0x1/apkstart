@@ -2783,6 +2783,32 @@ function registerIpc() {
             : (err || '运行时组件已校验补齐'));
         return { ok: !!(r && r.ok), detail };
       }
+      case 'runtime-stable': {
+        if (auto) return { ok: false, detail: '重装运行时需要手动确认' };
+        const prov = runtime.provisioner;
+        const cur = await prov.emulatorVersion().catch(() => ({}));
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'question',
+          buttons: ['取消', '下载并重装'],
+          defaultId: 0,
+          cancelId: 0,
+          title: '重装为稳定版运行时',
+          message: `当前运行时 ${cur.version || '未知'}，将替换为 Google 官方稳定版 emulator`,
+          detail: '需要从 Google 官方源重新下载约 450 MB；只会替换运行时引擎，不会清理安卓应用与数据。',
+        });
+        if (response !== 1) return { ok: false, cancelled: true, detail: '已取消' };
+        // 清掉本会话之前解析/缓存的地址，确保重新走稳定通道解析（不再命中旧 Canary）。
+        if (prov._cache) {
+          prov._cache.emulatorUrl = '';
+          prov._cache.emulatorSha1 = '';
+          prov._cache.emulatorVersion = null;
+          prov._cache.emulatorVerAt = 0;
+        }
+        const r = await prov.installEmulator((x) => send('provision:progress', { ...x, component: 'emulator' }));
+        prov.invalidateEnvCache();
+        const after = await prov.emulatorVersion().catch(() => ({}));
+        return { ok: !!(r && r.ok !== false), detail: `运行时已重装为 ${after.version || '官方稳定版'}` };
+      }
       case 'low-spec':
         return { ok: true, detail: '低配参数已就绪，马上重新开机' };
       default:

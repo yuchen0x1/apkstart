@@ -380,6 +380,63 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || '断言失败'); 
     assert(hostRe.test(emuUrl), `emulator 包平台不对: ${emuUrl}`);
   });
 
+  await test('SDK 索引默认选官方稳定版 emulator（不装排在前面的 Canary）', async () => {
+    const { pickStableEmulator } = require('../src/core/provision');
+    const hostProfile = require('../src/core/host/profile');
+    const hostPrefix = hostProfile.emulatorArchivePrefix(); // Windows: windows_x64 / Linux: linux_x64
+    const base = 'https://dl.google.com/android/repository/';
+    const pkg = (ver, channel, id, sum, host = 'windows_x64', extra = '') => {
+      const [a, b, c] = ver.split('.');
+      return `<remotePackage path="emulator"><revision><major>${a}</major><minor>${b}</minor><micro>${c}</micro></revision>`
+        + `<channelRef ref="${channel}"/>${extra}<archives><archive><complete><url>emulator-${host}-${id}.zip</url>`
+        + `<checksum>${sum}</checksum></complete></archive></archives></remotePackage>`;
+    };
+    const canary = 'a'.repeat(40);
+    const stable = 'b'.repeat(40);
+    const older = 'c'.repeat(40);
+    const xml = pkg('37.4.5', 'channel-2', 17302827, canary)
+      + pkg('37.3.10', 'channel-0', 16970787, stable)
+      + pkg('37.2.1', 'channel-0', 16000000, older);
+    const hit = pickStableEmulator(xml, 'emulator-windows_x64', base);
+    assert(hit && hit.url === `${base}emulator-windows_x64-16970787.zip`, `应选稳定版 37.3.10，实际 ${JSON.stringify(hit)}`);
+    assert(hit.version === '37.3.10' && hit.sha1 === stable, '应带稳定版版本号与官方 sha1');
+    // 只有 Canary/Beta 时绝不回落到测试通道
+    assert(pickStableEmulator(pkg('37.4.5', 'channel-2', 17302827, canary), 'emulator-windows_x64', base) === null,
+      '没有稳定版时应返回 null（由调用方落回固定稳定版兜底），不能装 Canary');
+    // 缺官方校验值 / 标了 obsolete / preview 的稳定版都不接受
+    assert(pickStableEmulator(pkg('37.4.5', 'channel-0', 1, ''), 'emulator-windows_x64', base) === null, '缺 sha1 不能作为默认运行时');
+    assert(pickStableEmulator(`<remotePackage path="emulator" obsolete="true">${pkg('37.4.5', 'channel-0', 1, stable).replace(/^<remotePackage[^>]*>/, '').replace(/<\/remotePackage>$/, '')}</remotePackage>`, 'emulator-windows_x64', base) === null,
+      'obsolete 包不能选');
+    assert(pickStableEmulator(pkg('37.4.5', 'channel-0', 1, stable, 'windows_x64', '<preview/>'), 'emulator-windows_x64', base) === null,
+      'preview 包不能选');
+    // 宿主前缀隔离
+    assert(pickStableEmulator(xml, 'emulator-linux_x64', base) === null, '不能跨宿主选包');
+    // resolveEmulatorUrl 必须用稳定版地址与校验值（按当前宿主前缀构造索引）
+    const hostXml = hostPrefix
+      ? pkg('37.4.5', 'channel-2', 17302827, canary, hostPrefix)
+        + pkg('37.3.10', 'channel-0', 16970787, stable, hostPrefix)
+        + pkg('37.2.1', 'channel-0', 16000000, older, hostPrefix)
+      : xml;
+    const p = new Provisioner(TMP);
+    const store = require('../src/core/store');
+    const prev = store.getSettings().runtime.emulatorUrl;
+    if (prev) store.saveSettings({ runtime: { emulatorUrl: '' } });
+    p._cache.emulatorUrl = '';
+    p._cache.emulatorSha1 = '';
+    p._fetchText = async () => hostXml;
+    try {
+      const url = await p.resolveEmulatorUrl();
+      if (hostPrefix) {
+        assert(url === `${base}emulator-${hostPrefix}-16970787.zip`, `resolveEmulatorUrl 应选稳定版，实际 ${url}`);
+        assert(p._cache.emulatorSha1 === stable, '应缓存稳定版官方 sha1');
+      } else {
+        assert(url === require('../src/core/sources').emulatorFallback, '没有官方宿主包时应落回兜底地址');
+      }
+    } finally {
+      if (prev) store.saveSettings({ runtime: { emulatorUrl: prev } });
+    }
+  });
+
   await test('AVD 配置使用 64 位架构（x86_64 不能被截成 x86）', async () => {
     const { EmulatorEngine } = require('../src/core/emulator');
     const emu = new EmulatorEngine(TMP);

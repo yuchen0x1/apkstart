@@ -110,6 +110,63 @@ function absUrl(u, base = REPO_BASE) {
 }
 
 /**
+ * 从 SDK 索引（repository2-3.xml）里挑出**官方稳定版** emulator 归档。
+ *
+ * 索引里的 emulator 包按通道分组：channel-0 = 稳定版，channel-1/2/3 = Beta/Dev/Canary，
+ * 且非稳定版常排在前面（例如 37.4.5 channel-2 在 37.3.10 channel-0 之前）。
+ * 这里只接受 channel-0、非 obsolete、非 preview、带官方 sha1 且匹配宿主前缀的归档，
+ * 取 revision 最高的一个；没有稳定版就返回 null，由调用方落回固定的稳定版兜底地址。
+ * 这样默认运行时不会悄悄变成 Canary（issue #46 的运行时是 Canary 37.4.4）。
+ */
+function pickStableEmulator(xml, prefix, base = REPO_BASE) {
+  if (!prefix) return null;
+  const source = String(xml || '');
+  const escaped = String(prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fileRe = new RegExp(`${escaped}-\\d+\\.zip$`, 'i');
+  const blockRe = /<remotePackage\b[^>]*\bpath=["']emulator["'][^>]*>[\s\S]*?<\/remotePackage>/g;
+  let best = null;
+  let m;
+  while ((m = blockRe.exec(source))) {
+    const block = m[0];
+    if (/\bobsolete\s*=\s*["']true["']/.test(block)) continue;
+    if (/<preview\b/.test(block)) continue;
+    const channels = [...block.matchAll(/<channelRef\b([^>]*)\/?\s*>/g)];
+    if (channels.length !== 1 || !/\bref\s*=\s*["']channel-0["']/.test(channels[0][1])) continue;
+    const revision = /<revision>([\s\S]*?)<\/revision>/.exec(block);
+    if (!revision) continue;
+    const parts = ['major', 'minor', 'micro'].map((k) => {
+      const mm = new RegExp(`<${k}>\\s*(\\d+)\\s*</${k}>`).exec(revision[1]);
+      return mm ? Number(mm[1]) : 0;
+    });
+    let hit = null;
+    for (const c of block.matchAll(/<complete>([\s\S]*?)<\/complete>/g)) {
+      const urlM = /<url>([^<]+)<\/url>/.exec(c[1]);
+      if (!urlM) continue;
+      const url = absUrl(urlM[1], base);
+      if (!fileRe.test(url)) continue;
+      const sumM = /<checksum[^>]*>([^<]+)<\/checksum>/.exec(c[1]);
+      const sha1 = sumM ? sumM[1].trim().toLowerCase() : '';
+      if (!/^[0-9a-f]{40}$/.test(sha1)) continue;
+      hit = { url, sha1 };
+      break;
+    }
+    if (!hit) continue;
+    if (!best || compareVersionParts(parts, best.parts) > 0) {
+      best = { url: hit.url, sha1: hit.sha1, version: parts.join('.'), parts };
+    }
+  }
+  return best ? { url: best.url, sha1: best.sha1, version: best.version } : null;
+}
+
+function compareVersionParts(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    const d = (Number(a[i]) || 0) - (Number(b[i]) || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
  * 只保留一份「通用基础镜像」。
  * 旧版默认 AOSP API30 + 可选 API34 Play 兼容镜像，导致：
  *   - 用户装国产 ARM 应用时必然失败，还要手动切镜像（实用门槛）；
@@ -1063,33 +1120,26 @@ class Provisioner {
     return out;
   }
 
-  /** 从 SDK 索引里动态解析最新的 Windows emulator 包地址 */
+  /**
+   * 从 SDK 索引里动态解析 emulator 包地址。
+   *
+   * 只接受官方稳定通道（channel-0）：索引里 Canary/Beta/Dev 与稳定版并列，且
+   * Canary 经常排在第一个。旧实现直接取第一个 <remotePackage path="emulator">，
+   * 等于给所有用户默认装 Canary —— issue #46 报告里的运行时 serial
+   * （EMULATOR37X4X4X0）就是 Canary 37.4.4。没有稳定版时宁可落回固定的稳定版
+   * 兜底地址，也不把测试版当默认运行时。
+   */
   async resolveEmulatorUrl() {
     const cached = store.getSettings().runtime.emulatorUrl;
     if (cached && cached.trim()) return absUrl(cached);
     if (this._cache.emulatorUrl) return this._cache.emulatorUrl;
     try {
       const xml = await this._fetchText(SOURCES.sdkIndex);
-      const block = /<remotePackage path="emulator"[\s\S]*?<\/remotePackage>/.exec(xml);
-      if (block) {
-        const base = baseOf(SOURCES.sdkIndex);
-        // emulator 包按「宿主_架构」分叉，官方真实前缀只有四种：
-        //   windows_x64 / linux_x64 / darwin_x64 / darwin_aarch64
-        // 用 hostProfile 给出的真实前缀匹配（不再写死 `_x64`，也不再拼错的 `mac`）。
-        // 该宿主没有官方 emulator 发行物（例如 linux/arm64）时前缀为空串：
-        // 此时**不**去下载别的架构的包，直接落到兜底地址，由调用方按
-        // hostFacts.emulatorAvailable=false 给出明确提示。
-        const prefixRe = HOST_EMULATOR_PREFIX
-          ? new RegExp(`${HOST_EMULATOR_PREFIX}-\\d+\\.zip$`, 'i')
-          : null;
-        const entries = this._parseArchiveEntries(block[0], base)
-          .filter((x) => (prefixRe ? prefixRe.test(x.url) : false));
-        const win = entries.find((x) => x.sha1) || entries[0];
-        if (win) {
-          this._cache.emulatorUrl = win.url;
-          this._cache.emulatorSha1 = win.sha1 || '';
-          return win.url;
-        }
+      const stable = pickStableEmulator(xml, HOST_EMULATOR_PREFIX, baseOf(SOURCES.sdkIndex));
+      if (stable) {
+        this._cache.emulatorUrl = stable.url;
+        this._cache.emulatorSha1 = stable.sha1;
+        return stable.url;
       }
     } catch (_) { /* 落兜底 */ }
     this._cache.emulatorUrl = SOURCES.emulatorFallback;
@@ -1997,4 +2047,5 @@ module.exports = {
   MIN_SIZE,
   absUrl,
   baseOf,
+  pickStableEmulator,
 };

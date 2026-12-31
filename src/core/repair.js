@@ -212,19 +212,20 @@ const PLANS = {
 
   ACCEL: (f) => ({
     level: LEVEL.SLOW,
-    headline: '没有可用的硬件加速：能跑，但开机和操作都会明显变慢。',
+    headline: '没有可用的硬件加速：模拟器 37.x 已不支持纯软件模拟，必须先开启硬件加速才能开机。',
     why: [
       machineSentence(f),
-      'x86_64 的安卓镜像要靠 Windows 自带的「虚拟机平台（WHPX）」或 Google 的 AEHD 驱动才能真正加速。'
-        + '两者都用不了时，模拟器会退回纯软件模拟，开一次机要十几分钟，视频类应用基本没法看。',
+      'Android Emulator 37.x 官方已移除纯软件模拟（TCG）支持；强制开启会以 0xC0000005 崩溃（issue #46 已复现）。'
+        + '开启 Windows 自带的「虚拟机平台（WHPX）」或 AEHD 驱动并重启后，模拟器才能启动。',
       vmNote(f),
       IMAGE_MYTH,
     ].filter(Boolean),
     actions: [
-      { id: 'accel', label: '一键开启硬件加速', kind: KIND.AUTO, hint: '开启「虚拟机平台」或安装 AEHD 驱动' },
-      { id: 'low-spec', label: '低配模式再试一次', kind: KIND.AUTO, hint: '先保证能开机，性能以后再说' },
+      { id: 'accel', label: '一键开启硬件加速', kind: KIND.AUTO, hint: '开启「虚拟机平台」或修复 AEHD 驱动服务' },
+      { id: 'runtime-stable', label: '重装为稳定版运行时', kind: KIND.CONFIRM, hint: '约 450 MB；把 Canary 测试版 emulator 换成官方稳定版' },
+      { id: 'report', label: '导出诊断报告', kind: KIND.MANUAL },
     ],
-    retry: { lowspec: true, timeoutMs: 900000 },
+    retry: { needsReboot: true },
   }),
 
   /**
@@ -267,6 +268,7 @@ const PLANS = {
     ].filter(Boolean),
     actions: [
       { id: 'accel', label: '一键开启硬件加速', kind: KIND.AUTO, hint: '自动开启 WHPX 或安装 AEHD，可能需要重启' },
+      { id: 'runtime-stable', label: '重装为稳定版运行时', kind: KIND.CONFIRM, hint: '约 450 MB；37.4.x 测试版换成官方稳定版' },
       { id: 'report', label: '导出诊断报告', kind: KIND.MANUAL, hint: '仍失败时附上 CPU / 系统版本' },
     ],
     // 开启硬件加速后必须重启才生效，UI 看到 needsReboot 就不做无意义的立刻重试
@@ -284,6 +286,7 @@ const PLANS = {
       '请先导出诊断报告；必要时更新或回退运行时，再由用户明确决定是否重新尝试。',
     ].filter(Boolean),
     actions: [
+      { id: 'runtime-stable', label: '重装为稳定版运行时', kind: KIND.MANUAL, hint: '约 450 MB；把 Canary 测试版 emulator 换成官方稳定版' },
       { id: 'report', label: '导出诊断报告', kind: KIND.MANUAL, hint: '把退出码、运行时版本和本轮参数一起保存' },
       { id: 'open-settings', label: '打开运行时设置', kind: KIND.MANUAL, hint: '检查运行时版本与硬件加速状态' },
     ],
@@ -496,7 +499,7 @@ const SELF_HEAL = {
 const PLAIN = {
   UNKNOWN: '模拟器没能完成开机，日志里没有明确原因。',
   TIMEOUT: '安卓没能在等待时间内开完机。',
-  ACCEL: '这台电脑用不上硬件加速，安卓只能慢慢跑。',
+  ACCEL: '这台电脑没有可用的硬件加速，模拟器无法开机。',
   ACCEL_UNUSABLE: '硬件加速驱动装好了，开机时却没能启动起来。',
   TCG_CRASH: '软件模拟模式下连续发生访问冲突，具体故障组件尚未确认。',
   EMULATOR_CRASH_LOOP: '模拟器连续崩溃，程序已停止自动重试。',

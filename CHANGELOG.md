@@ -9,6 +9,26 @@ ApkStart 的版本变更记录。每个版本的完整发行说明见 GitHub Rel
 
 ### 变更
 
+## [0.12.7] — 2026-12-31
+
+> 修复 Android Emulator 37.x 移除纯软件模拟后仍强制 TCG 导致的启动崩溃，并让默认运行时只安装官方稳定版。
+
+### 修复
+
+- **37.x 不再强制纯软件模拟**：Android Emulator 37.x 官方已移除 TCG（`emulator -help-accel` 标注 `off` 为 UNSUPPORTED），旧实现仍以 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 启动，qemu 会在开机瞬间以 `0xC0000005`（3221225477）崩溃（#46）。37.x 运行时不再生成 `accel:'off'` 启动档：有可用加速时只走硬件加速档，无可用加速时只留一档「需要硬件加速」，由官方错误落到 `ACCEL` 诊断并给出一键开启硬件加速指引，不再轮换注定同码崩溃的 GPU 后端。36.x 及更早运行时保持原有 TCG 兜底行为。
+- **默认只装官方稳定版运行时**：SDK 索引里 Canary 37.4.5（`channel-2`）排在稳定版 37.3.10（`channel-0`）之前，旧实现取第一个 emulator 包，导致新装默认落到 Canary（#46 报告的运行时即 Canary 37.4.4）。现只选择 `channel-0`、非 obsolete、非 preview、带官方 SHA-1 且匹配宿主前缀的最高版本；没有稳定版时落回固定稳定版兜底地址。
+
+### 改进
+
+- **重装为稳定版运行时**：`ACCEL`、`TCG_CRASH`、`EMULATOR_CRASH_LOOP` 修复方案新增「重装为稳定版运行时」（确认后约 450 MB，仅重装 emulator，不改动应用与用户数据）。
+- **诊断文案**：`ACCEL` 标题与说明更正为「本机没有可用的硬件加速，模拟器无法开机」并注明 37.x 已不支持纯软件模拟；`TCG_CRASH` 提示 Canary 测试版可重装为官方稳定版。
+
+### 验证边界
+
+- 本机复现（Windows 11、AMD Ryzen 9 8945HX、WHPX 可用）：官方 emulator 37.4.5（Canary）与 37.3.10（stable）在 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 下，无论 `swangle` / `software` / `guest` / `lavapipe` / `swiftshader`、2/4 核、关外设或关 Vulkan，都在打印 `androidboot.veritymode=enforcing` 后立即以 3221225477 退出；37.4.5 崩溃转储显示 `qemu-system-x86_64-headless` 空指针解引用（`EXCEPTION_ACCESS_VIOLATION [0, 4]`）。
+- 本地完整 `npm test` 退出码 0；新增/更新 `test/auto-test.js`、`test/engine-test.js`、`test/repair-test.js`、`test/gpu-info-test.js`、`test/snapshot-partition-safety-test.js` 回归；PowerShell 受本机执行策略限制的用例按原样跳过，未计为通过。
+- 未在 #46 报告者的 Windows 10 / i5-6500 环境复验；本版不宣称纯软件模拟可用，硬件加速仍是 x86_64 镜像的启动前提。
+
 ## [0.12.6] — 2026-12-30
 
 > 全量复核上游 142 条开放 Issue，并补充数据损坏、快照锁超时、ADB 离线与模拟器快速失败的启动诊断；快照锁清理覆盖 `snapshot.lock.lock`。

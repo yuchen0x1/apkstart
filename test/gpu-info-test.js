@@ -165,11 +165,16 @@ for (const version of ['37.4.2.0', '35.3.9']) {
       assert.equal(profile.gpuPinned, true);
       for (const preferSoftware of [false, true]) {
         const plans = doctor.planVariants(profile, { preferSoftware });
-        assert.equal(plans.length, 3);
         assert(plans.every((plan) => plan.gpu === backend && plan.gpuPinned));
         assert.equal(plans[0].accel, 'on');
-        assert.equal(plans[1].accel, 'off');
-        assert.equal(plans[2].lastResort, true);
+        if (version.startsWith('37.')) {
+          // 37.x 官方已移除 TCG：不再追加 accel:'off' / 保守冷启动兜底档
+          assert.equal(plans.length, 1);
+        } else {
+          assert.equal(plans.length, 3);
+          assert.equal(plans[1].accel, 'off');
+          assert.equal(plans[2].lastResort, true);
+        }
       }
     });
   }
