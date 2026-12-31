@@ -382,6 +382,8 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || '断言失败'); 
 
   await test('SDK 索引默认选官方稳定版 emulator（不装排在前面的 Canary）', async () => {
     const { pickStableEmulator } = require('../src/core/provision');
+    const hostProfile = require('../src/core/host/profile');
+    const hostPrefix = hostProfile.emulatorArchivePrefix(); // Windows: windows_x64 / Linux: linux_x64
     const base = 'https://dl.google.com/android/repository/';
     const pkg = (ver, channel, id, sum, host = 'windows_x64', extra = '') => {
       const [a, b, c] = ver.split('.');
@@ -409,18 +411,27 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || '断言失败'); 
       'preview 包不能选');
     // 宿主前缀隔离
     assert(pickStableEmulator(xml, 'emulator-linux_x64', base) === null, '不能跨宿主选包');
-    // resolveEmulatorUrl 必须用稳定版地址与校验值
+    // resolveEmulatorUrl 必须用稳定版地址与校验值（按当前宿主前缀构造索引）
+    const hostXml = hostPrefix
+      ? pkg('37.4.5', 'channel-2', 17302827, canary, hostPrefix)
+        + pkg('37.3.10', 'channel-0', 16970787, stable, hostPrefix)
+        + pkg('37.2.1', 'channel-0', 16000000, older, hostPrefix)
+      : xml;
     const p = new Provisioner(TMP);
     const store = require('../src/core/store');
     const prev = store.getSettings().runtime.emulatorUrl;
     if (prev) store.saveSettings({ runtime: { emulatorUrl: '' } });
     p._cache.emulatorUrl = '';
     p._cache.emulatorSha1 = '';
-    p._fetchText = async () => xml;
+    p._fetchText = async () => hostXml;
     try {
       const url = await p.resolveEmulatorUrl();
-      assert(url === `${base}emulator-windows_x64-16970787.zip`, `resolveEmulatorUrl 应选稳定版，实际 ${url}`);
-      assert(p._cache.emulatorSha1 === stable, '应缓存稳定版官方 sha1');
+      if (hostPrefix) {
+        assert(url === `${base}emulator-${hostPrefix}-16970787.zip`, `resolveEmulatorUrl 应选稳定版，实际 ${url}`);
+        assert(p._cache.emulatorSha1 === stable, '应缓存稳定版官方 sha1');
+      } else {
+        assert(url === require('../src/core/sources').emulatorFallback, '没有官方宿主包时应落回兜底地址');
+      }
     } finally {
       if (prev) store.saveSettings({ runtime: { emulatorUrl: prev } });
     }
