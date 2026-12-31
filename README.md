@@ -22,7 +22,7 @@
 </p>
 
 <!-- version:start -->
-> 当前版本：**0.12.7**（2026-12-31）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
+> 当前版本：**0.12.8**（2026-12-31）。完整变更记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yuchen0x1/apkstart/releases)。
 <!-- version:end -->
 
 ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载和管理所需的 Android 运行时，
@@ -46,16 +46,12 @@ ApkStart 是一个独立维护的 Windows / Linux 桌面应用。它负责下载
 [查看 GitHub 当前正式发行及分平台下载](https://github.com/yuchen0x1/apkstart/releases/latest)
 
 <!-- latest:start -->
-### v0.12.7
+### v0.12.8
 
-> 修复 Android Emulator 37.x 移除纯软件模拟后仍强制 TCG 导致的启动崩溃，并让默认运行时只安装官方稳定版。
+> 修复构建/测试工具链中 js-yaml 高危资源耗尽告警；运行时与安装包功能同 v0.12.7。
 
-- **37.x 不再强制纯软件模拟**：Android Emulator 37.x 官方已移除 TCG（`emulator -help-accel` 标注 `off` 为 UNSUPPORTED），旧实现仍以 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 启动，qemu 会在开机瞬间以 `0xC0000005`（3221225477）崩溃（#46）。
-- **默认只装官方稳定版运行时**：SDK 索引里 Canary 37.4.5（`channel-2`）排在稳定版 37.3.10（`channel-0`）之前，旧实现取第一个 emulator 包，导致新装默认落到 Canary（#46 报告的运行时即 Canary 37.4.4）。现只选择 `channel-0`、非 obsolete、非 preview、带官方 SHA-1 且匹配宿主前缀的最高版本；没有稳定版时落回固定稳定版兜底地址。
-- **重装为稳定版运行时**：`ACCEL`、`TCG_CRASH`、`EMULATOR_CRASH_LOOP` 修复方案新增「重装为稳定版运行时」（确认后约 450 MB，仅重装 emulator，不改动应用与用户数据）。
-- **诊断文案**：`ACCEL` 标题与说明更正为「本机没有可用的硬件加速，模拟器无法开机」并注明 37.x 已不支持纯软件模拟；`TCG_CRASH` 提示 Canary 测试版可重装为官方稳定版。
-- 本机复现（Windows 11、AMD Ryzen 9 8945HX、WHPX 可用）：官方 emulator 37.4.5（Canary）与 37.3.10（stable）在 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 下，无论 `swangle` / `software` / `guest` / `lavapipe` / `swiftshader`、2/4 核、关外设或关 Vulkan，都在打印 `androidboot.veritymode=enforcing` 后立即以 3221225477 退出；37.4.5 崩溃转储显示 `qemu-sys
-- 本地完整 `npm test` 退出码 0；新增/更新 `test/auto-test.js`、`test/engine-test.js`、`test/repair-test.js`、`test/gpu-info-test.js`、`test/snapshot-partition-safety-test.js` 回归；PowerShell 受本机执行策略限制的用例按原样跳过，未计为通过。
+- **js-yaml 拒绝服务修复**：将锁定版本从 `4.3.2` 升到 `4.3.3`，修复把数组键转换为字符串时未限制长度导致的高危资源耗尽（GitHub Dependabot 告警，`js-yaml: Uncontrolled Resource Consumption`）。该包仅用于开发与构建工具链（`devDependencies` 的传递依赖），不会打包进 ApkStart 运行时；本版未改动打包产物逻辑。
+- 依赖、功能与数据格式相对 v0.12.7 无其他变化；v0.12.7 的 emulator 37.x 修复（#46）已包含。
 <!-- latest:end -->
 
 完整发行历史见 [发行说明](docs/releases/release-notes.md)；开发变更记录见 [CHANGELOG.md](CHANGELOG.md)。
