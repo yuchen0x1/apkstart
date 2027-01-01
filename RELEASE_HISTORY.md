@@ -1,6 +1,63 @@
 # 正式发布历史与交付记录
 
-更新：2026-12-30。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+更新：2026-12-31。仅记录已核验的正式发布与实际证据；候选、失败运行不计作发布成功。
+
+## v0.12.8 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.8)：GitHub API 显示 `published_at = 2026-12-31T12:19:45Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `5468740e25cd62e9efce39e694574f5d5c800b66`，目标提交 `ed357e299baf5cb827bf981cfeabdbb76696f081`（PR [#52](https://github.com/yuchen0x1/apkstart/pull/52) squash 合并），发布时与远程 `main` 一致。
+- [Release 流水线 52962458201](https://github.com/yuchen0x1/apkstart/actions/runs/52962458201)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功；[PR #52 检查](https://github.com/yuchen0x1/apkstart/pull/52)与承接的 Dependabot [PR #51](https://github.com/yuchen0x1/apkstart/pull/51)检查全绿。
+- 内容：将开发/构建工具链依赖 `js-yaml` 从 `4.3.2` 升到 `4.3.3`，修复 Dependabot 高危告警 `js-yaml: Uncontrolled Resource Consumption`（数组键转字符串未限长导致 DoS）；该包仅属 `devDependencies` 传递依赖，不进入应用运行时，`package-lock.json` 为该版本唯一实质依赖变更。v0.12.7 的 emulator 37.x 修复与 Issue #46 处理已包含。实现边界见 [CHANGELOG](CHANGELOG.md) 与 [发行说明](.github/release-notes-v0.12.8.md)。
+- 分支清理：远程仅保留 `main`；Dependabot 分支 `dependabot/npm_and_yarn/js-yaml-4.3.3` 与本轮临时分支 `chore/js-yaml-4.3.3-v0.12.8` 已删除；本地仅 `main`，无开放 PR。
+- Issue 处理：本仓库 [#46](https://github.com/yuchen0x1/apkstart/issues/46) 已在 v0.12.7 回复根因、修复与验证边界并关闭；当前开放 Issue 为 0。
+- 本地验证：完整 `npm test` 退出码 0；`node test/release-notes-test.js` 14/14、`node test/readme-test.js` 通过、`npm run readme:check` 一致；仅锁文件变化，未改应用源码。
+- 安全核查：GitHub Dependabot 开放告警 0（js-yaml 告警已随升级消除）、Code Scanning 0、Secret Scanning 0。`npm audit` 本机 40 秒超时未完成，未据此宣称 0 漏洞。
+
+### 正式资产逐项核对
+
+已从正式 Release 下载四项清单元数据并核对 GitHub API 的 8 项资产字节数、`sha256:` digest 与 `uploaded` 状态。`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过；`latest.json` 经 `verifyLatestManifest` 校验通过（version `0.12.8`，4 个程序资产，releaseNotes 与正式发布正文一致）；`SHA256SUMS`、旧版更新清单、`latest.json` 与 GitHub API 元数据逐项一致；Release 正文内隐藏清单与下载的 JSON/签名逐字节一致，旧版客户端可据此收到 v0.12.8 更新提示。便携 zip 150381719 字节（约 143.42 MiB），低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.8-win64-portable.zip` | 150381719 | `a34da90bc0dfa65df01673b572ab28523948a5f6b1e23da42b782eacf9559f4b` |
+| `ApkStart-0.12.8-Setup.exe` | 121699338 | `ca5ebdef905c6eb1c4ffed22dc6605b4b19a64a94fa4c24a422231f733be10d8` |
+| `ApkStart-0.12.8-x86_64.AppImage` | 135576831 | `68f962330f3ea06ae1f64847ff7fa6e305f3beafa3c8140d149b432ab2402065` |
+| `ApkStart-0.12.8-amd64.deb` | 108918700 | `197db7b9967c9b3ce3df28a7f808696798feb4bce79abd011f365ec2deee74c5` |
+| `ApkStart-update.json` | 628 | `53574e321676d0d54a0bdf7ec483b72de448309ed91d1d55cbe3130ce496b7a3` |
+| `ApkStart-update.json.sig` | 64 | `58215208f058e83474b1ace1280a341b5199d73505f9326c960670f343820efa` |
+| `SHA256SUMS` | 384 | `5b74a0b9ed62fe4bebb74573e39e59f88349c1b1c60651f04e353e43c4881f08` |
+| `latest.json` | 4908 | `f7447218ae22c0994e7b479fc37012cff346699f09972afdd124cdd0d1804a72` |
+
+- 未下载运行安装程序，未执行真实升级，也未在报告者 Android / WHPX / GPU 或多显示器环境复验；上述结果证明构建、签名、清单与发布资产完整性，不证明安装、升级、回滚或设备运行成功。
+
+## v0.12.7 · 已正式发布并核验
+
+- [正式 Release](https://github.com/yuchen0x1/apkstart/releases/tag/v0.12.7)：GitHub API 显示 `published_at = 2026-12-31T12:06:01Z`，`isDraft = false`、`isPrerelease = false`。
+- 类型：PATCH；Tag 为带注释 Tag `14edaf078408a2e44b1f6f0959697e5df354d74b`，目标提交 `864fdc4c33c4652d870703c4b110f4cd51fa37b6`（PR [#50](https://github.com/yuchen0x1/apkstart/pull/50) squash 合并），发布时与远程 `main` 一致。
+- [Release 流水线 52960489379](https://github.com/yuchen0x1/apkstart/actions/runs/52960489379)：版本核验、Windows Node 22/24、Linux Node 22、双平台 Electron UI、Windows portable/NSIS、Linux AppImage/deb、清单签名、草稿核对和正式发布全部成功；[PR #50 检查](https://github.com/yuchen0x1/apkstart/pull/50)最终全绿（首次运行 Windows/Node 22 在既有时序用例 `test/sync-boundary-test.js` 上偶发失败，重跑通过；本版未改 `src/core/sharer.js` 或该用例）。
+- 内容：修复 Issue #46。根因一：Android Emulator 37.x 官方移除纯软件模拟（TCG），旧实现仍以 `-accel off` + `ANDROID_I_WANT_MY_TCG=yes` 重试，37.4.5（Canary）与 37.3.10（stable）在多种 GPU 后端/核数/开关下均在开机瞬间以 `3221225477`（`0xC0000005`）退出，37.4.5 转储为空指针解引用；根因二：`resolveEmulatorUrl()` 取 SDK 索引首个 emulator 包，默认装成排在前面的 Canary（报告者 serial `EMULATOR37X4X4X0` = Canary 37.4.4）。修复：`supportsSoftwareTcg()` 识别 37.x，`planVariants()` 不再生成 `accel:'off'` 档（无加速时落到 `ACCEL` 诊断与一键开启硬件加速），`pickStableEmulator()` 只选 `channel-0` 官方稳定版，`ACCEL`/`TCG_CRASH`/`EMULATOR_CRASH_LOOP` 修复方案新增「重装为稳定版运行时」。实现边界见 [CHANGELOG](CHANGELOG.md) 与 [发行说明](.github/release-notes-v0.12.7.md)。
+- 分支清理：远程仅保留 `main`；临时分支 `fix/issue-46-tcg-emulator-37-v0.12.7` 已删除，本地仅 `main`，无开放 PR。
+- Issue 处理：已在 [#46](https://github.com/yuchen0x1/apkstart/issues/46) 回复根因、v0.12.7 修复内容、操作建议与验证边界，并以 completed 关闭（`closedAt = 2026-12-31T12:06:58Z`）。
+- 本地验证：完整 `npm test` 退出码 0；`node test/auto-test.js` 119 通过、`node test/engine-test.js` 39 通过、`node test/repair-test.js` 20 项全过、`node --test test/snapshot-partition-safety-test.js` 83/83；`release-notes-test` 14/14、`readme-test` 8 通过、`readme:check` 一致。PowerShell 受本机执行策略限制的脚本用例按原样跳过，未计为通过。
+- 安全核查：发布时 GitHub Dependabot、Code Scanning、Secret Scanning 开放告警均为 0；随后由 Dependabot 派生的 js-yaml 告警已在 v0.12.8 修复。`npm audit` 本机因网络未完成，未据此宣称 0 漏洞。
+- 未在报告者 Windows 10 / i5-6500（未启用硬件加速）环境复验；本版不宣称纯软件模拟可用，硬件加速仍是 x86_64 镜像的启动前提。
+
+### 正式资产逐项核对
+
+已从正式 Release 下载四项清单元数据并核对 GitHub API 的 8 项资产字节数、`sha256:` digest 与 `uploaded` 状态。`ApkStart-update.json` 使用 `src/core/release-public.pem` 验证 Ed25519 签名通过；`latest.json` 经 `verifyLatestManifest` 校验通过（version `0.12.7`，4 个程序资产，releaseNotes 与正式发布正文一致）；`SHA256SUMS`、旧版更新清单、`latest.json` 与 GitHub API 元数据逐项一致；Release 正文内隐藏清单与下载的 JSON/签名逐字节一致，旧版客户端可据此收到 v0.12.7 更新提示。便携 zip 150381719 字节（约 143.42 MiB），低于 160MiB 闸门。
+
+| 资产 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `ApkStart-v0.12.7-win64-portable.zip` | 150381719 | `0226f5ec3c3729f55329221f1f9b123632125bfc0f1cdac0be074900ce60e3fd` |
+| `ApkStart-0.12.7-Setup.exe` | 121699266 | `cac55e7dbaf71b32290737241a2cd42ff25e93e4a79279cacf23d3ed88d3d01f` |
+| `ApkStart-0.12.7-x86_64.AppImage` | 135576882 | `24fa1e8e194479725ed36b3ed970745f88eca12a1d412d87502c1e95f0d67025` |
+| `ApkStart-0.12.7-amd64.deb` | 109256940 | `ca912084f5ceeb68efd8a56ab04693078ff8806adf6028252eec8fb2f537c22d` |
+| `ApkStart-update.json` | 628 | `b1267b707a910c8b62ce8a9e5cc01fa774df3f3d060f9049ff183c63833142e9` |
+| `ApkStart-update.json.sig` | 64 | `0cd5c1460489822d79eab4a5bc7272389e1f6c34621e2a19011996f14dcbdbbb` |
+| `SHA256SUMS` | 384 | `0d9ec1b1bad4b6d5e1e9185599135a30debdcf664271909f378b5e16bced47a7` |
+| `latest.json` | 6205 | `00f981d7ecd51a65564f532d3b8cd8b8752f9f9271c8728209ca45b4fa5240c7` |
+
+- 未下载运行安装程序，未执行真实升级；上述结果证明构建、签名、清单与发布资产完整性，不证明安装、升级、回滚或设备运行成功。
 
 ## v0.12.6 · 已正式发布并核验
 
